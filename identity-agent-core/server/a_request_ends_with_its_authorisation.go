@@ -30,24 +30,50 @@ func hasABody(r *http.Request) bool {
 // arrived. Nothing of it was carried out.
 var errEndedMeanwhile = errors.New("what this request was let in under ended while it was arriving, so it was not carried out")
 
-func endedMeanwhile(why error) error { return fmt.Errorf("%w: %w", errEndedMeanwhile, why) }
+// endedMeanwhile is the refusal of a request whose proof no longer stands, for
+// why. Where why is a check that could not be made, nothing is known to have
+// ended, and that is the refusal.
+func endedMeanwhile(why error) error {
+	if errors.As(why, new(aGrantNotRead)) {
+		return why
+	}
+	return fmt.Errorf("%w: %w", errEndedMeanwhile, why)
+}
 
 // aMachineLetIn is a machine's grant, and who owned this identity, when the
 // machine was let in.
 type aMachineLetIn struct {
 	grant ControllerGrant
-	// owners is empty where they could not be read.
-	owners string
+	// owners is empty where they could not be read, and ownersNotRead is why.
+	owners        string
+	ownersNotRead error
 }
 
 // theOwnerStillStands says why was is no longer an owner with that key, or nil.
 func (s *CoreServer) theOwnerStillStands(was *OwnerAuthority) error {
 	oa, err := s.ownerAuthorityFor(was.AID)
+	if err == nil && oa.AID == was.AID && isOneKey(oa.PublicKey, was.PublicKey) {
+		return nil
+	}
+	// An owner answered without the records that name them is not one that
+	// changed.
+	if unread := s.whyTheOwnersCannotBeRead(); unread != nil {
+		return aGrantNotRead{unread, unread}
+	}
 	if err != nil {
 		return err
 	}
-	if oa.AID != was.AID || !isOneKey(oa.PublicKey, was.PublicKey) {
-		return fmt.Errorf("the owner, or the owner's key, has changed")
+	return fmt.Errorf("the owner, or the owner's key, has changed")
+}
+
+// whyTheOwnersCannotBeRead is why this Identity Agent cannot read who owns it
+// now, or nil where it can.
+func (s *CoreServer) whyTheOwnersCannotBeRead() error {
+	if _, err := s.whoOwnsThisIdentity(); err != nil {
+		return err
+	}
+	if _, err := s.sealedOwnerAuthority(); theSealCannotBeRead(err) {
+		return err
 	}
 	return nil
 }
@@ -57,11 +83,11 @@ func (s *CoreServer) theOwnerStillStands(was *OwnerAuthority) error {
 func (s *CoreServer) theMachineStillStands(was aMachineLetIn) error {
 	// The key log first: bringing it level can remove this very machine.
 	if err := s.theLogKeptHereIsLevel(); err != nil {
-		return err
+		return s.refusedWhileNotLevel(was.grant.ControllerAID, err)
 	}
 	g, live, err := s.controllers().Live(was.grant.ControllerAID, time.Now().UTC())
 	if err != nil {
-		return err
+		return aGrantNotRead{err, err}
 	}
 	if !live {
 		return fmt.Errorf("the machine's authorisation was removed or has expired")
@@ -74,9 +100,12 @@ func (s *CoreServer) theMachineStillStands(was aMachineLetIn) error {
 	}
 	owners, err := s.whoOwnsThisIdentity()
 	if err != nil && was.owners != "" {
-		return err
+		return aGrantNotRead{err, err}
 	}
 	if owners != was.owners {
+		if was.ownersNotRead != nil {
+			return aGrantNotRead{was.ownersNotRead, was.ownersNotRead}
+		}
 		return fmt.Errorf("this identity's owners have changed")
 	}
 	return nil

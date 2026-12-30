@@ -140,11 +140,11 @@ func TestNoMachineIsAdmittedUntilTheWitnessedLogIsRead(t *testing.T) {
 	now := time.Now()
 	setFor(t, witnessClock, func() time.Time { return now })
 
-	if err := w.askedOf(t, s); !errors.Is(err, unreachable) {
+	if err := w.askedOf(t, s); !errors.As(err, new(aGrantNotRead)) || !strings.Contains(err.Error(), unreachable.Error()) {
 		t.Fatalf("a machine was admitted, or refused for another reason, while the witnesses could not be read: %v", err)
 	}
 	fail = false
-	if err := w.askedOf(t, s); !errors.Is(err, unreachable) {
+	if err := w.askedOf(t, s); !errors.As(err, new(aGrantNotRead)) || !strings.Contains(err.Error(), unreachable.Error()) {
 		t.Fatalf("the witnesses were asked again at once: %v", err)
 	}
 	now = now.Add(levelRetryEvery)
@@ -182,7 +182,7 @@ func TestAnUnprovenRequestLearnsNothingOfTheWitnessedLog(t *testing.T) {
 	resetSeenSignatures(t)
 	rec = httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(rec, asThatMachineTo(t, s.thisIdentityAgentsIdentifier(), w.ctlAID, "GET", "/api/people/me/conversations", "", w.ctlSeed, "", time.Time{}))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "witnesses") || asked != 1 {
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "witnesses") || asked != 1 {
 		t.Fatalf("the machine itself was answered %d %s, with the witnesses asked %d time(s)", rec.Code, rec.Body.String(), asked)
 	}
 }

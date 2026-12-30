@@ -228,19 +228,30 @@ type waitingRow struct {
 }
 
 func (s *CoreServer) waitingRows() []waitingRow {
+	rows, _ := s.waitingRowsOrWhyNot()
+	return rows
+}
+
+// waitingRowsOrWhyNot is waitingRows for a caller that must tell "nothing
+// waits" from "what waits could not be read". Where one row does not parse, the
+// others come with the error.
+func (s *CoreServer) waitingRowsOrWhyNot() ([]waitingRow, error) {
 	rows, err := s.DataStore.ListPendingIssuances()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []waitingRow
+	var damaged error
 	for id, body := range rows {
 		var p pendingIssuance
-		if json.Unmarshal([]byte(body), &p) == nil {
-			out = append(out, waitingRow{ID: id, Pending: p})
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			damaged = fmt.Errorf("what waits as %s does not read: %w", id, err)
+			continue
 		}
+		out = append(out, waitingRow{ID: id, Pending: p})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
+	return out, damaged
 }
 
 // withdrawWaitingFor withdraws whatever waits for the device that holds the
@@ -502,25 +513,36 @@ func (s *CoreServer) grantArrived(kind *schemas.AssetGrant, spec grantSpec, said
 // behind the withdrawal of the grant it replaces, and where a second machine
 // paired meanwhile sits too.
 func (s *CoreServer) waitingStateOf(holder string) string {
-	for _, row := range s.waitingRows() {
+	state, _ := s.waitingStateOfOrWhyNot(holder)
+	return state
+}
+
+// waitingStateOfOrWhyNot is waitingStateOf for a caller that must tell "nothing
+// waits" from "what waits could not be read". An error comes with no state.
+func (s *CoreServer) waitingStateOfOrWhyNot(holder string) (string, error) {
+	rows, notRead := s.waitingRowsOrWhyNot()
+	for _, row := range rows {
 		if row.Pending.Spec.Holder != holder || row.Pending.Closed != "" {
 			continue
 		}
 		if row.Pending.Kind == waitingBehind {
-			return SigningStatusPending
+			return SigningStatusPending, nil
 		}
 		req, err := s.DataStore.GetSigningRequest(row.ID)
+		if err != nil {
+			notRead = err
+		}
 		if err != nil || req == nil {
 			continue
 		}
 		if req.Status == SigningStatusPending && req.ExpiresAt != "" {
 			if exp, err := time.Parse(time.RFC3339, req.ExpiresAt); err == nil && exp.Before(time.Now()) {
-				return SigningStatusExpired
+				return SigningStatusExpired, nil
 			}
 		}
-		return req.Status
+		return req.Status, nil
 	}
-	return ""
+	return "", notRead
 }
 
 // queuedParts are the parts of a waiting grant the device that holds the key

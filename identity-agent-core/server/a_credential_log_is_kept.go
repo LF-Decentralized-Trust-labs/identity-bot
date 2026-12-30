@@ -201,7 +201,7 @@ func anchorsEvent(ixnRawB64, subject string, ev *keri.TELEvent) error {
 func (s *CoreServer) credentialLog(registrySAID, acdcSAID string) ([]string, string, error) {
 	reg, err := s.DataStore.GetRegistry(registrySAID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", aGrantNotRead{err, err}
 	}
 	if reg == nil || reg.VcpRawB64 == "" {
 		return nil, "", fmt.Errorf("the inception of registry %s was not kept, so no credential in it "+
@@ -209,7 +209,7 @@ func (s *CoreServer) credentialLog(registrySAID, acdcSAID string) ([]string, str
 	}
 	events, err := s.DataStore.GetCredentialTEL(registrySAID, acdcSAID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", aGrantNotRead{err, err}
 	}
 	if len(events) == 0 {
 		return nil, "", fmt.Errorf("no transaction log is kept for %s in %s, so whether it is "+
@@ -242,7 +242,7 @@ func (s *CoreServer) credentialLog(registrySAID, acdcSAID string) ([]string, str
 func (s *CoreServer) everyAnchorIsKept(issuerAID, acdcSAID string, kept []store.CredentialTELEvent) error {
 	records, err := s.DataStore.GetEvents(issuerAID)
 	if err != nil {
-		return fmt.Errorf("the issuer's key log could not be read: %w", err)
+		return aGrantNotRead{fmt.Errorf("the issuer's key log could not be read: %w", err), err}
 	}
 	raws := make([][]byte, 0, len(records))
 	for _, rec := range records {

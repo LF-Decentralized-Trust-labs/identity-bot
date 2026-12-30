@@ -132,7 +132,9 @@ var upgrader = websocket.Upgrader{
 func (s *CoreServer) handleWebSocketEvents(w http.ResponseWriter, r *http.Request) {
 	who, err := s.whoOpens(r)
 	if err != nil {
-		denyAuthorization(w, err.Error())
+		if !refuseWhatCouldNotBeRead(w, err) {
+			denyAuthorization(w, err.Error())
+		}
 		return
 	}
 	conn, err := upgrader.Upgrade(w, r, nil)
