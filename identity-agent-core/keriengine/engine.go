@@ -998,6 +998,22 @@ func (e *Engine) GetKel(name string) (*drivers.DriverKelResponse, error) {
 	return e.kelOf(id), nil
 }
 
+// TipOf is where the log held under name ends (drivers.KELTip).
+func (e *Engine) TipOf(name string) (drivers.LogTip, bool) {
+	id, err := e.state.get(name)
+	if err != nil {
+		return drivers.LogTip{}, false
+	}
+	e.state.mu.RLock()
+	defer e.state.mu.RUnlock()
+	n := len(id.KEL)
+	if n == 0 || !id.HistoryVerified || id.KEL[n-1].Raw == nil {
+		return drivers.LogTip{}, false
+	}
+	said, _ := id.KEL[n-1].Parsed["d"].(string)
+	return drivers.LogTip{AID: id.AID, LastSAID: said, Events: n, Held: id}, said != ""
+}
+
 // GetKelByAID returns the key log of the identity held with this identifier,
 // whatever name it is held under. Read only: an identity the engine does not
 // hold is an error, never a reason to make one.

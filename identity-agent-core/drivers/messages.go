@@ -582,6 +582,27 @@ type DriverEndpointResponse struct {
 	SAID        string                 `json:"said"`
 }
 
+// KELTip is an engine that says how far a key log goes without giving the log.
+// An engine that answers GetKel differently from the engine it wraps must
+// answer TipOf too.
+type KELTip interface {
+	// TipOf is the identifier of the last event of the log held under name, and
+	// how many events it has. It is false where the log was not checked when it
+	// was restored, or its last event is not held as it was published: such a
+	// tip does not speak for the events before it.
+	TipOf(name string) (tip LogTip, ok bool)
+}
+
+// LogTip is where a key log ends. An event names the one before it by its
+// digest, so two logs that end in the same event are the same log.
+type LogTip struct {
+	AID, LastSAID string
+	Events        int
+	// Held is another value once the log was restored again, even to one that
+	// ends in the same event. It is only to be compared.
+	Held any
+}
+
 // KELHolder is an engine that can find a key history by identifier, not only
 // by the name it is held under. A name can be reused or renamed; the
 // identifier cannot.

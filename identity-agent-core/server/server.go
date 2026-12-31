@@ -129,6 +129,8 @@ type CoreServer struct {
 	// addonStates is what each add-on keeps for this server
 	// (addon_host.go).
 	addonStates addonStates
+	// ownersRead is who the key log named when it was last read.
+	ownersRead ownersAsRead
 	// limits, appLimits: the limits apps are held to and the per-app rate
 	// (an_apps_reach_into_the_core_is_bounded.go).
 	limitsMu  sync.Mutex
