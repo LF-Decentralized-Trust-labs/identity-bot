@@ -145,7 +145,10 @@ func theWaysToFind(t *testing.T, s *CoreServer, ws []*aListedWitness) map[string
 // included.
 func whomItWouldName(s *CoreServer) []string {
 	var out []string
-	add := func(p witness.WitnessProposal) {
+	add := func(p witness.WitnessProposal, err error) {
+		if err != nil {
+			out = append(out, err.Error())
+		}
 		for _, w := range p.Witnesses {
 			out = append(out, w.Key)
 		}

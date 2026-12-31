@@ -594,7 +594,9 @@ func (s *CoreServer) buildTheFounding(ex *store.FoundingExchange, offer pairingB
 	var witnesses []string
 	toad := 0
 	if s.WitnessService != nil {
-		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindRoot, offer.PublicKey)
+		if witnesses, toad, err = s.WitnessService.WitnessesForNewIdentity(witness.AidKindRoot, offer.PublicKey); err != nil {
+			return nil, "", "", err
+		}
 	}
 	if len(witnesses) == 0 {
 		toad = 0

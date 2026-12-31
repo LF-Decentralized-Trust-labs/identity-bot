@@ -2102,7 +2102,10 @@ func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
 		toad      int
 	)
 	if s.WitnessService != nil {
-		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindRoot, "")
+		if witnesses, toad, err = s.WitnessService.WitnessesForNewIdentity(witness.AidKindRoot, ""); err != nil {
+			writeError(w, http.StatusInternalServerError, "Could not choose this identity's witnesses", err.Error())
+			return
+		}
 		if len(witnesses) == 0 {
 			log.Printf("[identity-agent-core] INCEPTION: no designatable witnesses, so this " +
 				"identity is founded unwitnessed")

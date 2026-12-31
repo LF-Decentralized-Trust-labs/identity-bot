@@ -647,7 +647,12 @@ func (s *CoreServer) handleRecoveryRootAIDPrepare(w http.ResponseWriter, r *http
 	if founding.OwnerAID == "" {
 		// And its owner: a new root that named none would drop the owner of an
 		// owned identity, which a core that does not require one would not notice.
-		founding.OwnerAID = s.ownerOfTheIdentityKept()
+		owner, err := s.ownerOfTheIdentityKept()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Could not read the owner of the identity kept here", err.Error())
+			return
+		}
+		founding.OwnerAID = owner
 	}
 	pr, err := founding.engineRequest()
 	if err != nil {
@@ -667,21 +672,22 @@ func (s *CoreServer) handleRecoveryRootAIDPrepare(w http.ResponseWriter, r *http
 }
 
 // ownerOfTheIdentityKept is the owner the identity kept here was founded with,
-// if its founding names one: the owner seal is written into the inception event.
-func (s *CoreServer) ownerOfTheIdentityKept() string {
+// if its founding names one: the owner seal is written into the inception event. An
+// error means that the owner is not known, not that there is none.
+func (s *CoreServer) ownerOfTheIdentityKept() (string, error) {
 	own, err := s.DataStore.GetIdentity()
 	if err != nil || own == nil {
-		return ""
+		return "", err
 	}
 	events, err := s.DataStore.GetEvents(own.AID)
 	if err != nil || len(events) == 0 {
-		return ""
+		return "", err
 	}
 	raw, err := base64.StdEncoding.DecodeString(events[0].RawBytesB64)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return ownerNamedIn(raw)
+	return ownerNamedIn(raw), nil
 }
 
 // maxRootRotationBody bounds a break-glass rotation: three signed events, each

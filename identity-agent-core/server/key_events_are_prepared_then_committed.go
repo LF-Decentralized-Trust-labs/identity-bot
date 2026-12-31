@@ -212,7 +212,11 @@ func (s *CoreServer) handleWitnessesForAFounding(w http.ResponseWriter, r *http.
 		AddLater      string                  `json:"add_later,omitempty"`
 	}{Witnesses: []proposed{}}
 	if s.WitnessService != nil {
-		p := s.WitnessService.ProposeWitnessesForNewIdentity(witness.AidKindRoot, "")
+		p, err := s.WitnessService.ProposeWitnessesForNewIdentity(witness.AidKindRoot, "")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Could not choose a new identity's witnesses", err.Error())
+			return
+		}
 		for _, w := range p.Witnesses {
 			out.Witnesses = append(out.Witnesses, proposed{AID: w.Key, Address: w.Address})
 		}
