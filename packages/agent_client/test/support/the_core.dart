@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
+import 'a_temporary_folder.dart';
+
 /// A signature check that accepts, for running a locally built core in a test.
 /// What it stands in for is the platform's own check, which a locally built
 /// binary would fail; the hash check is still made.
@@ -15,14 +17,15 @@ class SignedByUs implements BinarySignature {
   Future<void> requireSameSigner(String binary, String app) async {}
 }
 
-/// Builds the core in this checkout into a new temporary directory and returns
-/// the binary's path. [dev] makes a development build, which founds an
-/// identity on a machine that cannot attest, as a production build rightly
-/// refuses to; [purpose] names the directory. [tags] are Go build tags, such as
+/// Builds the core in this checkout into a new temporary folder, which goes when
+/// the test or `setUpAll` that called this is done with ([aTemporaryFolder]),
+/// and returns the binary's path. [dev] makes a development build, which founds
+/// an identity on a machine that cannot attest, as a production build rightly
+/// refuses to; [purpose] names the folder. [tags] are Go build tags, such as
 /// `kerigo_pqtest`, the only build that reads post-quantum keys and signatures.
 Future<String> buildTheCore(String purpose,
     {bool dev = false, List<String> tags = const []}) async {
-  final dir = await Directory.systemTemp.createTemp(purpose);
+  final dir = await aTemporaryFolder(purpose);
   final bin =
       '${dir.path}/identity-agent-core${Platform.isWindows ? '.exe' : ''}';
   final built = await Process.run(
@@ -38,6 +41,9 @@ Future<String> buildTheCore(String purpose,
         bin,
         '.'
       ],
+      // The build's own working files too, so a build that is killed leaves
+      // nothing beside this folder.
+      environment: {'GOTMPDIR': dir.path},
       workingDirectory: '../../identity-agent-core');
   if (built.exitCode != 0) {
     fail('the core could not be built for this test: ${built.stderr}');
@@ -116,18 +122,6 @@ Future<void> stopTheCore(Process process,
       '${(within + gone).inSeconds} s of being stopped');
 }
 
-/// Deletes [dir], a test's temporary directory, with everything in it. Call it
-/// only once nothing else can be writing there, such as after [stopTheCore]:
-/// then a directory already gone is simply done. One that still exists after
-/// a failed delete means something is still writing in it, and fails.
-Future<void> deleteTheDirectory(Directory dir) async {
-  try {
-    await dir.delete(recursive: true);
-  } on PathNotFoundException {
-    if (await dir.exists()) rethrow;
-  }
-}
-
 /// The line a core logs once it holds its port, naming the port.
 final _listening = RegExp(r'Server listening on [0-9.]+:(\d+)\s*$');
 
@@ -138,8 +132,9 @@ final _listening = RegExp(r'Server listening on [0-9.]+:(\d+)\s*$');
 /// this one binds it. The core names the port it took in its log, and that is
 /// the port used. A core that exits, or does not answer within [within] (well
 /// inside a test's own 30 s limit, so the core's log is not lost to it), fails
-/// the test with everything it logged. [arguments] are given to the binary,
-/// for a test of a core that never answers.
+/// the test with everything it logged. It is stopped when the test, or the
+/// file whose `setUpAll` started it, ends, if it still runs then. [arguments]
+/// are given to the binary, for a test of a core that never answers.
 ///
 /// [deviceKind] is the kind of device the core is told it runs on before it
 /// starts (`IDENTITY_AGENT_DEVICE_KIND`): a person's device unless a test says
@@ -159,6 +154,7 @@ Future<TheCoreRunning> startTheCore(String bin,
     'IDENTITY_AGENT_LOCAL_OWNER_SECRET': ownerSecret,
     if (deviceKind != null) 'IDENTITY_AGENT_DEVICE_KIND': deviceKind,
   });
+  addTearDown(() => stopTheCore(p));
   final logs = StringBuffer();
   final port = Completer<int>();
   // Each whole line as it arrives, so a port split across two reads is never

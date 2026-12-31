@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
 import 'support/a_core_that_misleads.dart' show ownerSecret;
+import 'support/a_temporary_folder.dart';
 import 'support/the_core.dart';
 
 void main() {
@@ -15,12 +16,9 @@ void main() {
 
   test('a core is started on the port the system gives it, and answers there',
       () async {
-    final data = await Directory.systemTemp.createTemp('a-core-that-starts');
-    addTearDown(() => deleteTheDirectory(data));
+    final data = await aTemporaryFolder('a-core-that-starts');
     final core =
         await startTheCore(bin, dataDir: data.path, ownerSecret: ownerSecret);
-    // Teardowns run last first: the core has exited before its directory goes.
-    addTearDown(core.stop);
     final res = await http.get(Uri.parse('${core.base}/api/health'));
     expect(res.statusCode, 200);
     expect(await File('${data.path}/.port').readAsString(),
@@ -31,8 +29,7 @@ void main() {
       'a core that cannot start fails the test that started it, with what it '
       'logged', () async {
     // Its data directory would be inside a file, which no core can make.
-    final dir = await Directory.systemTemp.createTemp('a-core-that-fails');
-    addTearDown(() => deleteTheDirectory(dir));
+    final dir = await aTemporaryFolder('a-core-that-fails');
     final file = File('${dir.path}/not-a-directory');
     await file.writeAsString('');
     await expectLater(
@@ -49,8 +46,7 @@ void main() {
       'logged', () async {
     // The core asked to compute instead of serve, waiting for a request that
     // never comes: it never takes a port and never answers.
-    final data = await Directory.systemTemp.createTemp('a-core-that-hangs');
-    addTearDown(() => deleteTheDirectory(data));
+    final data = await aTemporaryFolder('a-core-that-hangs');
     await expectLater(
         startTheCore(bin,
             dataDir: data.path,
