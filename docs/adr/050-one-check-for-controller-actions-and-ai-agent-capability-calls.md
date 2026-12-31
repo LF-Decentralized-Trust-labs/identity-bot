@@ -12,6 +12,7 @@
 **Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
 **Amended:** 2026-12-26 — deleting the backups held for somebody else (`DELETE /api/backup/held/{identityAID}`) is on the owner-only list (see "backups" under Decision)
 **Amended:** 2026-12-28 — an action can say that it needs no score, which is not the same as saying nothing (see Decision, the first question of the one check)
+**Amended:** 2026-12-30 — on a person's own device, whether it is backed up and where its backups go are changed by the person there, not by a controller (see Amendment 13)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
 
@@ -516,3 +517,38 @@ Every other entry of the list, the rest of a utility app's sign-in settings amon
 website, a utility app and an AI agent neither read nor change the time, directly or through a relay.
 The time given when a utility app is made is part of making it, which a controller could already do,
 and is not recorded as a change.
+
+## Amendment 13 (2026-12-30): on a person's own device, the person there sets the backup
+
+**Status:** Accepted. **Amends:** the owner-only list, which gains entries that count on one kind of device.
+**Relates to:** ADR-029 Amendment 10 (the core is told what kind of device it runs on).
+
+### What changes
+
+On a person's own device (`persons-device`), these are owner-only, `ownerOnlyOnAPersonsDevice` beside
+`controllerOwnerOnly`:
+
+- the backup configuration (`PUT /api/backup/config`): whether and when backups run, and where they go;
+- adding, changing or removing a destination (`POST /api/backup/destinations`,
+  `DELETE /api/backup/destinations/{id}`), and the sign-ins destinations use
+  (`POST /api/backup/credentials`, `POST /api/backup/google/start`, `POST /api/backup/google/complete`).
+
+On a machine (`machine`) a controller changes all of these as before, through the one check.
+
+**The kind of device decides because it says where the owner is.** A person's device has its person in
+front of it, so nothing is lost by asking them there. Nobody sits at a machine: a controller is how its
+owner sets it up. The kind is declared before the core starts and is never taken from a request.
+
+A destination recorded before this rule stays as it is, on or off. The person changes or removes it on
+the device. A front end on a person's device therefore needs a page for destinations: a list, and a way
+to add, switch and remove one.
+
+### What stays
+
+What the device holds for others (`PUT /api/backup/offer`) a controller still changes, on either kind of
+device. It is about other people's backups, not where this device's own go, and a front end may have its
+only switch for it on the computer. It can move to the person's device once there is a switch there.
+
+A controller reads the configuration, the status, the offer and what is held, on either kind of device.
+It still asks for a backup to the destinations that are on (`POST /api/backup/trigger`) and for a
+complete copy only an owner can open (Amendment 1).

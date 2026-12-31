@@ -1729,7 +1729,8 @@ before recording it is still counted.
 **5. A backup to the destinations is owed by the age of what they hold.** It is asked at a start
 and every hour after. A destination that is turned on is owed an archive when it has never been
 sent one, or when its last success is 24 hours old. With the daily backup turned off none is owed
-by age. A paired machine becomes a destination when it is asked what is owed. Where the owners are
+by age. *(Changed 2026-12-30.)* A machine the identity founded is a destination only once the
+person adds it. A destination recorded before that stays as it is. Where the owners are
 not the ones the destinations' archives are sealed to, because they changed while one was made or
 since, every destination that is not failing is owed one at once. What was sent before can still
 be opened by the owners it was sealed to: an owner who has been removed keeps what they could

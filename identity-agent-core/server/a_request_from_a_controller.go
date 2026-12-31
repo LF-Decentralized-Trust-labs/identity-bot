@@ -126,6 +126,12 @@ func (s *CoreServer) controllerActsForTheOwner(
 		// stand, and before a declared body is read: whether this machine may
 		// use this route depends on the route and the headers, never on the
 		// body, so a route it may not use costs no read of a body it declared.
+		if why, closed := s.isForThePersonHere(r.Method, pattern); closed {
+			return aControllerRefusedHere{
+				code:    reasonOwnerOnly,
+				message: "this machine may act for you, but " + why,
+			}
+		}
 		authenticated := howSureWeAreItIsThem(vouched, time.Now().UTC())
 		if ok, why := mayThisControllerDoThis(
 			r.Method, pattern, grant.ControllerAID, authenticated); !ok {

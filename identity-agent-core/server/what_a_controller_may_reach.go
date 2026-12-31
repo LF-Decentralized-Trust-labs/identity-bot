@@ -327,6 +327,37 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/recovery/root-aid-rotation/prepare": "preparing the rotation of the root identifier replaces the identity's controlling key",
 }
 
+// ownerOnlyOnAPersonsDevice names the actions closed to a controller on a
+// person's own device (devicekind.PersonsDevice), and open to it on a machine.
+//
+// Which device it is decides, because it decides where the owner is. A phone
+// has its person in front of it, so the person changes these there. Nobody
+// sits at a machine: the controller is the owner's way to set it up.
+//
+// Reading them is on neither list, and nor is what the device holds for others
+// (PUT /api/backup/offer): that is not where its own backups go, and a front
+// end may have its only switch for it on the computer.
+var ownerOnlyOnAPersonsDevice = map[string]string{
+	"PUT /api/backup/config":               changesBackupSettings,
+	"POST /api/backup/destinations":        changesBackupSettings,
+	"DELETE /api/backup/destinations/{id}": changesBackupSettings,
+	"POST /api/backup/credentials":         changesBackupSettings,
+	"POST /api/backup/google/start":        changesBackupSettings,
+	"POST /api/backup/google/complete":     changesBackupSettings,
+}
+
+const changesBackupSettings = "whether this device is backed up and where its backups go are for the person at this device to set"
+
+// isForThePersonHere reports whether this route is closed to a controller
+// because this is a person's own device, and why.
+func (s *CoreServer) isForThePersonHere(method, pattern string) (string, bool) {
+	if !s.isAPersonsDevice() {
+		return "", false
+	}
+	why, closed := ownerOnlyOnAPersonsDevice[method+" "+strings.TrimSuffix(pattern, "/")]
+	return why, closed
+}
+
 // controllerMinimumScore names the actions that need a score other than the
 // default of 80, keyed the same way, so an action can be set higher, or lower,
 // without changing how the decision is made. An action that needs no score says

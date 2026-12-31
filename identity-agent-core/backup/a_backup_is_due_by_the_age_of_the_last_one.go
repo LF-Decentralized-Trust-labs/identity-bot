@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"log"
 	"time"
 )
 
@@ -88,17 +87,6 @@ func (s *Service) ABackupIsDue(now time.Time) bool {
 	cfg, err := s.ConfigStore.LoadConfig()
 	if err != nil || !cfg.Enabled || !cfg.ScheduleDaily {
 		return false
-	}
-	// A paired machine becomes a destination here, before it is asked what
-	// is owed: with no destination recorded nothing would ever be owed, and
-	// a run is where it was added.
-	if n, aerr := s.AdoptPairedMachinesAsDestinations(); aerr != nil {
-		log.Printf("[backup] could not check for paired machines to back up to: %v", aerr)
-	} else if n > 0 {
-		log.Printf("[backup] added %d paired machine(s) as backup destinations", n)
-		if cfg, err = s.ConfigStore.LoadConfig(); err != nil {
-			return false
-		}
 	}
 	sealedToOthers := s.theChainIsSealedToOtherOwnersThan(cfg)
 	for _, d := range cfg.Destinations {

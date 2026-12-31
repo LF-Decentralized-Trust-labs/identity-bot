@@ -73,43 +73,6 @@ func TestADisabledDestinationProtectsNothing(t *testing.T) {
 	}
 }
 
-// The machine a person already paired becomes a destination without them
-// having to know that backup is a separate thing to configure.
-func TestAPairedMachineBecomesADestination(t *testing.T) {
-	machines := []machineDestination{
-		{AID: "EMachineOne", URL: "https://one.example", Label: "The computer in the study"},
-	}
-	got := destinationsForPairedMachines(machines, nil)
-	if len(got) != 1 {
-		t.Fatalf("expected one destination, got %d", len(got))
-	}
-	if got[0].PairedURL != "https://one.example" || got[0].Type != DestPairedAgent {
-		t.Errorf("wrong destination: %+v", got[0])
-	}
-	if !got[0].Enabled {
-		t.Error("a destination that is added and left off protects nothing")
-	}
-}
-
-// Somebody who turned a destination off stays turned off. Re-adding it on the
-// next run would silently overrule a decision they made on purpose.
-func TestAMachineAlreadyConfiguredIsNotAddedAgain(t *testing.T) {
-	machines := []machineDestination{{AID: "EMachineOne", URL: "https://one.example"}}
-	existing := []Destination{
-		{ID: "paired:EMachineOne", Type: DestPairedAgent, PairedURL: "https://one.example", Enabled: false},
-	}
-	if got := destinationsForPairedMachines(machines, existing); len(got) != 0 {
-		t.Fatalf("a machine that already has a destination was added again: %+v", got)
-	}
-}
-
-func TestAMachineWithNoAddressIsSkipped(t *testing.T) {
-	machines := []machineDestination{{AID: "EMachineOne", URL: ""}}
-	if got := destinationsForPairedMachines(machines, nil); len(got) != 0 {
-		t.Fatalf("a machine with no address cannot be a destination: %+v", got)
-	}
-}
-
 // --- what the agent can tell you ---
 
 func recently(d time.Duration) string {
