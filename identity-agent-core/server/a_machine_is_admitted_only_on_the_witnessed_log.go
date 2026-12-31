@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"identity-agent-core/drivers"
+	"identity-agent-core/internal/backoff"
 	"identity-agent-core/schemas"
 	"identity-agent-core/store"
+	"identity-agent-core/witness"
 )
 
 // A machine is admitted only on the key log the identity's witnesses hold.
@@ -59,7 +61,10 @@ import (
 // back while this Identity Agent is not running on it, but a second copy of
 // it, started before a removal and left running, never starts again, and
 // neither does a machine put back with its memory. A check that fails stops
-// admission until one succeeds, and a check older than levelStandsFor is made
+// admission until one succeeds, unless too few witnesses answered it and those
+// that did showed nothing beyond the log kept here or against it: that says
+// nothing new, so the last good check goes on standing, and no longer than it
+// would have (errTooFewWitnessesAnswered). A check older than levelStandsFor is made
 // again before a machine is admitted, so a removal the witnesses hold reaches
 // a copy left running within that time, however its ticks are held up. The
 // first check is asked for by a request a machine has already proved it
@@ -67,8 +72,13 @@ import (
 // while the witnesses are read.
 
 // levelRetryEvery is how long a failed read of the witnessed log stands before
-// the witnesses are asked again.
-const levelRetryEvery = 30 * time.Second
+// the witnesses are asked again. Where too few of them answer time after time,
+// it doubles each time up to levelRetryAtMost, so that witnesses that are
+// struggling are not asked more often than usual.
+const (
+	levelRetryEvery  = 30 * time.Second
+	levelRetryAtMost = 5 * time.Minute
+)
 
 // levelStandsFor is how long a check that found the log kept here level stands
 // before a machine is admitted only once it has been made again, and
@@ -87,25 +97,48 @@ type levelWithWitnesses struct {
 	sync.Mutex
 	// checking is held while a check is made, so that one is made at a time.
 	checking sync.Mutex
-	// at is when the key log kept here was last found level, by the
-	// monotonic clock where there is one; zero where the last check failed or
-	// none has been made since this Identity Agent started.
+	// at is when the key log kept here was last found level, by the running
+	// clock and the wall clock both (stands); zero where none has been made since
+	// this Identity Agent started, or one has failed since that ended it. A
+	// check that fails never moves it on.
 	at    time.Time
 	tried time.Time
 	err   error
+	// unanswered is how many checks in a row, up to the last, too few
+	// witnesses answered.
+	unanswered int
 	// found is whether it has been found level since this Identity Agent
 	// started, for a reader that does not hold the lock.
 	found atomic.Bool
 }
 
-// stands reports whether a check made at was made within d of now. A clock
-// that reads earlier than the check is not believed.
+// pause is how long the last check, where it failed, stands before the
+// witnesses are asked again. The caller holds the lock.
+func (l *levelWithWitnesses) pause() time.Duration {
+	return backoff.Wait(levelRetryEvery, levelRetryAtMost, max(l.unanswered-1, 0))
+}
+
+// aTickWaits is whether the last check failed too short a time ago for a tick
+// to ask the witnesses again. A tick comes a little early or late, so it is let
+// ask a tenth of the pause sooner: at the longest pause, every tick asks.
+func (l *levelWithWitnesses) aTickWaits() bool {
+	l.Lock()
+	defer l.Unlock()
+	return l.err != nil && stands(l.tried, witnessNow(), l.pause()*9/10)
+}
+
+// stands reports whether a check made at was made within d of now, by the
+// running clock and by the wall clock both: the running clock may stop while
+// the machine sleeps, and the time it slept counts. A clock that reads earlier
+// than the check is not believed. A wall clock that is set, forward or back,
+// so causes at most one more read, which is timed by the clock as it then is.
 func stands(at, now time.Time, d time.Duration) bool {
 	if at.IsZero() {
 		return false
 	}
-	age := now.Sub(at)
-	return age >= 0 && age < d
+	// Without its reading of the running clock, a time is compared by the wall clock.
+	age, wall := now.Sub(at), now.Round(0).Sub(at.Round(0))
+	return age >= 0 && age < d && wall >= 0 && wall < d
 }
 
 // errBehindAnEstablishmentEvent is a key log kept here that ends before an
@@ -117,7 +150,7 @@ var errBehindAnEstablishmentEvent = fmt.Errorf("this identity's witnesses hold a
 // theLogKeptHereIsLevel answers why the key log kept here is not known to be
 // level with what its witnesses hold, or nil where a check within
 // levelStandsFor found it level. Where none did, it brings it level now. A
-// failure is tried again after levelRetryEvery.
+// failure is tried again after a pause (levelRetryEvery).
 func (s *CoreServer) theLogKeptHereIsLevel() error {
 	if ok, err := s.aCheckStands(); ok {
 		return err
@@ -133,7 +166,7 @@ func (s *CoreServer) theLogKeptHereIsLevel() error {
 
 // aCheckStands is whether a check already answers a machine's request now:
 // one that found the log level within levelStandsFor (nil), or one that failed
-// within levelRetryEvery (its error).
+// so short a time ago that the witnesses are not asked again yet (its error).
 func (s *CoreServer) aCheckStands() (bool, error) {
 	s.level.Lock()
 	defer s.level.Unlock()
@@ -141,7 +174,7 @@ func (s *CoreServer) aCheckStands() (bool, error) {
 	if stands(s.level.at, now, levelStandsFor.get()) {
 		return true, nil
 	}
-	if stands(s.level.tried, now, levelRetryEvery) && s.level.err != nil {
+	if s.level.err != nil && stands(s.level.tried, now, s.level.pause()) {
 		return true, s.level.err
 	}
 	return false, nil
@@ -156,6 +189,9 @@ func (s *CoreServer) aCheckStands() (bool, error) {
 func (s *CoreServer) keepTheLogLevel() {
 	s.level.checking.Lock()
 	defer s.level.checking.Unlock()
+	if s.level.aTickWaits() {
+		return
+	}
 	s.level.Lock()
 	due := !s.level.at.IsZero() && !stands(s.level.at, witnessNow(), levelRecheckAfter.get())
 	s.level.Unlock()
@@ -172,15 +208,46 @@ func (s *CoreServer) checkTheLogIsLevel() error {
 	err := s.takeInWhatTheWitnessesHoldBeyond()
 	s.level.Lock()
 	defer s.level.Unlock()
-	if err != nil {
-		log.Printf("[witness] the key log kept here is not known to hold what its witnesses hold, so no machine is admitted: %v", err)
-		s.level.at = time.Time{}
+	var tooFew *errTooFewWitnessesAnswered
+	if errors.As(err, &tooFew) {
+		s.level.unanswered++
 	} else {
+		s.level.unanswered = 0
+	}
+	switch {
+	case err == nil:
 		s.level.at = now
 		s.level.found.Store(true)
+	case tooFew != nil && stands(s.level.at, witnessNow(), levelStandsFor.get()):
+		log.Printf("[witness] what the witnesses hold could not be read now; machines are admitted on the last check until it is %s old: %v",
+			levelStandsFor.get(), err)
+	default:
+		log.Printf("[witness] the key log kept here is not known to hold what its witnesses hold, so no machine is admitted: %v", err)
+		s.level.at = time.Time{}
 	}
 	s.level.tried, s.level.err = now, err
 	return err
+}
+
+// errTooFewWitnessesAnswered is a read of the witnessed log that too few
+// witnesses answered, where none that did showed anything beyond the log kept
+// here or against it (showsMoreOrOther). It says nothing that was not known
+// before, so it is the one failure that does not end a check that still stands.
+type errTooFewWitnessesAnswered struct{ why error }
+
+func (e *errTooFewWitnessesAnswered) Error() string { return e.why.Error() }
+func (e *errTooFewWitnessesAnswered) Unwrap() error { return e.why }
+
+// showsMoreOrOther is whether a witness's answer shows an event of aid's key log
+// that kept, the log kept here, does not hold at its place: in the notice the
+// witness signed, though it did not confirm it now, or in the copy it served,
+// where that verifies.
+func showsMoreOrOther(aid string, kept []map[string]interface{}, c witness.WitnessCopy) bool {
+	if !witness.ServesWhatItStates(c.State, kept) {
+		return true
+	}
+	copied, _ := verifiedCopy(aid, c.Log)
+	return len(copied) > len(kept) || firstDifference(kept, copied) >= 0
 }
 
 // takeInWhatTheWitnessesHoldBeyond reads what the identity's witnesses hold

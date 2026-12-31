@@ -286,6 +286,14 @@ before a machine's request is admitted:
   again, and a check that fails admits no machine until one succeeds. Interactions beyond
   are verified after the log kept here and taken up as an interaction signed on another
   device is: appended at the next place, as published and signed.
+- A read that too few witnesses answered does not end a check that still stands: where none
+  that answered showed an event beyond the log kept here or against it, nothing new was
+  learned. The last good check then goes on standing until it is ten minutes old, and no
+  longer. After a start there is none, so no machine is admitted until a check succeeds.
+- Time the Identity Agent's own machine slept counts. The age of a check, and the pause
+  before the witnesses are asked again, are taken by the running clock and by the wall clock
+  both, and either ends them. A wall clock set forward or back so causes at most one more
+  read each time.
 - A witness counts, here as in a restore, only where it also signs, over a nonce made for
   the question, that the newest event it holds is the one its signed notice states
   (`GET /witness/kel/{aid}/tip`), asked at the address that gave the notice. A copy it
@@ -322,11 +330,13 @@ before a machine's request is admitted:
   key states: one the witness confirmed before one it did not, and then the one that goes
   furthest. Every one of them is waited for, so an address that does
   not answer can hold the reading to its deadline, 20 seconds.
-- No machine is admitted where the witnesses cannot be read or too few answer, where what
-  they hold conflicts with the log kept here, where an event signed on the device that
-  holds the key cannot be taken up, or where the witnesses hold an establishment event
-  the log kept here does not. The machine is told which, and the witnesses are asked again
-  after 30 seconds. A log behind a rotation is put right by a restore; a machine its
+- No machine is admitted where the witnesses cannot be read or too few answer and no check
+  stands, where what they hold conflicts with the log kept here, where an event signed on
+  the device that holds the key cannot be taken up, or where the witnesses hold an
+  establishment event the log kept here does not. The machine is told which, and the witnesses are asked again
+  after 30 seconds. Where too few answer time after time, that pause doubles, up to five
+  minutes, and is 30 seconds again once enough have answered.
+  A log behind a rotation is put right by a restore; a machine its
   owners have replaced stays so.
 - What an admitted machine's request may authorise is the check already made of every
   request (ADR-050): its Controller Grant must be in force in the registry kept here,
@@ -383,6 +393,8 @@ the witnesses hold.
 | A machine that waits for its grant, or was listed before machines were given grants, can be removed though its owner did not remove it, where the witnesses hold a revocation of a grant there is no record of here; one listed before grants also where the log kept here holds one. | Accepted by design | No: it only takes access away, and the owner grants it again. | none, because nothing here says whose grant it was | none needed |
 | A removal the witnesses hold reaches a copy of the disk that is already running within the ten minutes a check stands, not at once. | Accepted by design | No: it bounds how long, which is what the check is for. | none, because a read of the witnesses for every request would make every request wait for them | none needed |
 | Every check asks each witness for its tip as well as its notice and its log, and holds every machine's request while it runs. | Accepted by design | No: it is the cost of a fresh answer. | none, because a notice alone can be an earlier one | none needed |
+| Once witnesses that could not be read for some minutes answer again, a machine whose check has run out may wait up to five minutes until they are asked. | Accepted by design | No: a machine waits, and none is admitted meanwhile. | none, because asking more often would load witnesses that are already short | none needed |
+| Where the Identity Agent's machine wakes, or its wall clock is set, while the witnesses cannot be read, the last check may end early, and no machine is admitted until they can be. | Accepted by design | No: a machine waits, and none is admitted meanwhile. | none, because a check whose age is not known is not one to admit on | none needed |
 | An identity that names no witnesses has no record of its key log outside its own machine, so nothing here applies to it. | Accepted by design | No: witnesses are what give a key log a second holder. | none, because there is nothing to compare with | none needed |
 | An Identity Agent that starts where it cannot reach its witnesses admits no machine until it can. | Accepted by design | No: the other answer is to admit on a log that may be out of date. | none, because waiting is the safe answer | none needed |
 

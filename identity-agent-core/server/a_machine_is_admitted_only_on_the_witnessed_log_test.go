@@ -698,15 +698,15 @@ func TestACopyLeftRunningTakesUpARemovalTheWitnessesHold(t *testing.T) {
 	}
 }
 
-// A check that fails once the log was found level stops every machine being
-// admitted until one succeeds.
+// A check that finds a conflict once the log was found level stops every machine
+// being admitted until one succeeds.
 func TestAFailedCheckStopsAdmissionUntilOneSucceeds(t *testing.T) {
 	w := newControllerWorld(t)
 	aid := w.s.thisIdentityAgentsIdentifier()
 	var blocked atomic.Bool
 	old := startedOn(t, w, anEarlierCopy(t, w), func() ([]store.EventRecord, error) {
 		if blocked.Load() {
-			return nil, errors.New("no witness answered")
+			return nil, errors.New("the witnesses hold another event at a place of the log")
 		}
 		return w.s.DataStore.GetEvents(aid)
 	})

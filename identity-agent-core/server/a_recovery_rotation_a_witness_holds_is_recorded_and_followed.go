@@ -544,6 +544,10 @@ func tooFewWitnessesToTakeUpFrom(err error) error {
 	if len(wait.Unreached) > 0 {
 		why += fmt.Sprintf("; not reached: %s", strings.Join(wait.Unreached, ", "))
 	}
+	var tooFew *errTooFewWitnessesAnswered
+	if errors.As(err, &tooFew) {
+		return &errTooFewWitnessesAnswered{errors.New(why)}
+	}
 	return errors.New(why)
 }
 
