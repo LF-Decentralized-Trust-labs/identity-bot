@@ -278,12 +278,17 @@ record of the credential are copies of that answer on its disk, and a disk can h
 earlier state than the key log has reached, as when a snapshot of it is put back. So,
 before a machine's request is admitted:
 
-- The key log kept here must hold everything the identity's witnesses hold of it. On the
-  first request a machine proves it signed after each start, the Identity Agent reads what
-  its witnesses hold beyond its own log, as a restore reads it (ADR-061 sections 9 and 10),
-  and it reads it again on each tick once the last check is five minutes old. A check
+- The key log kept here must hold everything the identity's witnesses hold of it. After
+  each start the Identity Agent reads what its witnesses hold beyond its own log, as a
+  restore reads it (ADR-061 sections 9 and 10): on its first tick where a machine is listed
+  (or the file of machines cannot be read), or sooner, on the first request a machine
+  proves it signed or when an add-on asks. It reads it again on each tick once the last
+  check is five minutes old, and where a check failed, on the next tick while a machine is
+  listed (or the file of machines cannot be read). A check
   stands for ten minutes: after that a machine is admitted only once it has been made
-  again, and a check that fails admits no machine until one succeeds. Interactions beyond
+  again, and a check that fails admits no machine until one succeeds. An add-on that keeps
+  something for a machine asks the same question first (`addon.Host.KeyLogIsLevel`), and
+  holds it back while the answer is not known. Interactions beyond
   are verified after the log kept here and taken up as an interaction signed on another
   device is: appended at the next place, as published and signed.
 - A witness counts, here as in a restore, only where it also signs, over a nonce made for
@@ -338,7 +343,7 @@ witness whose served log stops short of the newest event it signed that it holds
 as not having answered.
 
 A request nobody has proved they signed does not cause the witnesses to be asked and is
-told nothing of the result.
+told nothing of the result. An add-on asks only for somebody who has proved something to it.
 
 *Amended 2026-12-22.* **A machine's removal is sent until every witness holds it, and the
 owner is told how many do.** A removed machine stops here at once. Another copy of the data
