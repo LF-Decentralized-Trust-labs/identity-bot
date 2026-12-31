@@ -5068,11 +5068,19 @@ func (s *CoreServer) handleGetAlerts(w http.ResponseWriter, r *http.Request) {
 
 	pendingReqs, err := s.DataStore.GetPendingRequests()
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read alerts", err.Error())
+		return
+	}
+	if pendingReqs == nil {
 		pendingReqs = []store.PendingRequest{}
 	}
 
 	pendingCreds, err := s.DataStore.GetCredentialsFiltered("", "pending_inbound")
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read alerts", err.Error())
+		return
+	}
+	if pendingCreds == nil {
 		pendingCreds = []store.CredentialRecord{}
 	}
 

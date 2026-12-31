@@ -8,6 +8,7 @@ import (
 
 	"identity-agent-core/devicekind"
 	"identity-agent-core/keriengine"
+	"identity-agent-core/schemas"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
@@ -58,5 +59,39 @@ func TestAnOwnerThatCannotBeReadIsNotNone(t *testing.T) {
 	cannotRead(t, s, "kel")
 	if owner, err := s.ownerOfTheIdentityKept(); err == nil {
 		t.Errorf("the owner is %q, with no error", owner)
+	}
+}
+
+// What waits for the owner is all of it or an error, never a list without what could
+// not be read.
+func TestAlertsThatCannotBeReadAreAnError(t *testing.T) {
+	for _, table := range []string{"contacts", "pending_requests", "credentials"} {
+		s := recordWorld(t)
+		alerts := func() int {
+			rec := httptest.NewRecorder()
+			s.handleGetAlerts(rec, local("GET", "/api/alerts", ""))
+			return rec.Code
+		}
+		if got := alerts(); got != http.StatusOK {
+			t.Fatalf("answered %d", got)
+		}
+		cannotRead(t, s, table)
+		if got := alerts(); got != http.StatusInternalServerError {
+			t.Errorf("without %s: answered %d", table, got)
+		}
+	}
+}
+
+// A grant that names nobody who authorised it is not honoured while it can't be read
+// whether it was issued too late to name nobody.
+func TestAGrantThatNamesNobodyIsNotHonouredOnAFailedRead(t *testing.T) {
+	s := recordWorld(t)
+	old := &store.CredentialRecord{SAID: "EOld", SchemaSAID: schemas.AIAgentGrantV1.Schema.SAID}
+	if s.issuedUnderFirstVersionTooLate(old) {
+		t.Fatal("an early grant is not honoured")
+	}
+	cannotRead(t, s, "credentials")
+	if !s.issuedUnderFirstVersionTooLate(old) {
+		t.Error("honoured, though nothing could be read")
 	}
 }

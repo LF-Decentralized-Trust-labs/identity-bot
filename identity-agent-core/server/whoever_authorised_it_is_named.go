@@ -395,12 +395,16 @@ func (s *CoreServer) expectedAsset(id, _ string) (authorisation.ExpectedAsset, b
 // body credential issued under the first version of the template after this
 // Identity Agent began issuing the version that names who authorised it. Such a
 // credential could only have been issued to avoid naming anybody, and is not
-// honoured. One issued before is.
+// honoured. One issued before is. While it can't be read when that began, none is.
 func (s *CoreServer) issuedUnderFirstVersionTooLate(rec *store.CredentialRecord) bool {
 	if rec == nil || (rec.SchemaSAID != schemas.AIAgentGrantV1.Schema.SAID && rec.SchemaSAID != schemas.AIAgentBodyV1.Schema.SAID) {
 		return false
 	}
-	since, ok := s.firstEdgedIssuance()
+	since, ok, err := s.firstEdgedIssuance()
+	if err != nil {
+		log.Printf("[identity-agent-core] credential %s names nobody who authorised it, and is not honoured while the credentials can't be read: %v", rec.SAID, err)
+		return true
+	}
 	if !ok {
 		return false
 	}
@@ -422,13 +426,13 @@ func isEdgedAssetSchema(schema string) bool {
 // firstEdgedIssuance is when this Identity Agent first issued an AI agent
 // or app grant or body credential under the version that names who authorised it.
 // Found once and remembered: it never moves.
-func (s *CoreServer) firstEdgedIssuance() (time.Time, bool) {
+func (s *CoreServer) firstEdgedIssuance() (time.Time, bool, error) {
 	if t, ok := s.edgesSince.Load().(time.Time); ok {
-		return t, true
+		return t, true, nil
 	}
 	creds, err := s.DataStore.GetCredentials()
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, false, err
 	}
 	var first time.Time
 	logs := map[string]*issuersKeyLog{}
@@ -441,10 +445,10 @@ func (s *CoreServer) firstEdgedIssuance() (time.Time, bool) {
 		}
 	}
 	if first.IsZero() {
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	}
 	s.edgesSince.Store(first)
-	return first, true
+	return first, true, nil
 }
 
 // errKeyElsewhere is an identity whose key this Identity Agent does not hold.
