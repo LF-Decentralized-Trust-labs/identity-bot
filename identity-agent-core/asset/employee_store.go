@@ -172,6 +172,30 @@ func (s *Store) UpsertEmployee(e Employee) error {
 	return s.saveLocked(s.employeesPath, s.employees)
 }
 
+// AddEmployee writes e only where nobody is on the roster under its
+// identifier, in one locked step. It returns the row that is there, and
+// whether it is the one just added. Nothing is added if it cannot be saved,
+// here or in the file (saveAssetsOrPutBackLocked says why it is written again).
+func (s *Store) AddEmployee(e Employee) (Employee, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.notLoaded != nil {
+		return Employee{}, false, s.notLoaded
+	}
+	if existing, ok := s.employees[e.PairwiseAID]; ok {
+		return existing, false, nil
+	}
+	e.CreatedAt = time.Now().UTC()
+	e.UpdatedAt = e.CreatedAt
+	s.employees[e.PairwiseAID] = e
+	if err := s.saveLocked(s.employeesPath, s.employees); err != nil {
+		delete(s.employees, e.PairwiseAID)
+		_ = s.saveLocked(s.employeesPath, s.employees)
+		return Employee{}, false, err
+	}
+	return e, true, nil
+}
+
 func (s *Store) GetEmployee(pairwiseAID string) (Employee, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
