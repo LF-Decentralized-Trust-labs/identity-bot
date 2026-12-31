@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"identity-agent-core/schemas"
 	"identity-agent-core/store"
@@ -135,8 +134,8 @@ func (s *CoreServer) handleCreateAssetChallenge(w http.ResponseWriter, r *http.R
 		Invite string `json:"invite"`
 		askedScore
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+	if err := boundedread.Decode(r.Body, maxSignInStart, &body); err != nil {
+		http.Error(w, "bad json", boundedread.Status(err))
 		return
 	}
 	if body.required() {
