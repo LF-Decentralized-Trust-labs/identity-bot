@@ -341,7 +341,7 @@ var (
 	// ErrNotAnArchive is bytes that are not an archive at all.
 	ErrNotAnArchive = errors.New("this file is not a backup")
 	// ErrArchiveDamaged is a file that ends inside its header, or whose
-	// header cannot be read.
+	// header cannot be read or gives passphrase settings outside the limits.
 	ErrArchiveDamaged = errors.New("this backup file is incomplete or damaged")
 	// ErrNewerThanThisSoftware is an archive in a format newer than this
 	// software reads.
