@@ -194,6 +194,7 @@ func (h hostWrapper) RequireOwner(w http.ResponseWriter, r *http.Request) bool {
 func (h hostWrapper) ResolveCaller(r *http.Request) permission.CallerContext {
 	return h.s.resolveCaller(r)
 }
+func (h hostWrapper) KeyLogIsLevel() error                  { return h.s.theLogKeptHereIsLevel() }
 func (h hostWrapper) RevokeController(aid string) error     { return h.s.revokeController(aid) }
 func (h hostWrapper) RowIsItsGrant(g ControllerGrant) error { return h.s.rowIsItsGrant(g) }
 func (h hostWrapper) StoredKelForVerifying(aid string) ([]map[string]interface{}, error) {

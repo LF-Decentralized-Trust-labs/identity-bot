@@ -317,6 +317,14 @@ type Host interface {
 	// identity key, as login.SignString does, and returns the signature. The
 	// key stays in the core.
 	SignAsTheIdentity(message []byte) (string, error)
+	// KeyLogIsLevel is the gate's question before it admits a machine: nil
+	// where the key log kept here is known to hold what the identity's
+	// witnesses hold, and otherwise why it is not known. Ask it before acting
+	// on something kept for a machine, and read the machine's authorisation
+	// after it: the answer can take in the machine's removal. It may wait while
+	// the witnesses are read, so ask it with no lock held, and only for whoever
+	// has proved something.
+	KeyLogIsLevel() error
 	RevokeController(aid string) error
 	RowIsItsGrant(g server.ControllerGrant) error
 	StoredKelForVerifying(aid string) ([]map[string]interface{}, error)
