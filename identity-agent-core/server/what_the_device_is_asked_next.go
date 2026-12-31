@@ -4,8 +4,9 @@ package server
 //
 // That device is asked for one thing at a time, since each extends the key log
 // at its tip. Whatever is to be asked is first kept as a row (keepToAsk), and
-// askNext alone chooses among the rows and asks: first what only the owner asks
-// for, removals and then new machines; after that everything a machine in force
+// askNext alone chooses among the rows and asks: first the grants of machines that
+// are gone, removed by the owner or given back by the machine itself; then new
+// machines, which only the owner asks for; after that everything a machine in force
 // can ask for too; and within each of these, first come, first served. What is
 // before the device stays there until it is answered or its time is over.
 //
@@ -26,8 +27,9 @@ import (
 	"identity-agent-core/schemas"
 )
 
-// groupOf is where what is kept comes in the order: 0, a removal by the owner; 1, a
-// new machine; 2, anything else.
+// groupOf is where what is kept comes in the order: 0, a removal by the
+// owner, or a borrowed machine's end of its own grant; 1, a new machine; 2, anything
+// else.
 func (s *CoreServer) groupOf(p pendingIssuance) int {
 	switch {
 	case p.Revokes != "" && (p.Now || s.theOwnerRemoved(p.Revokes)):
@@ -39,19 +41,26 @@ func (s *CoreServer) groupOf(p pendingIssuance) int {
 }
 
 // theOwnerRemoved reports whether a grant to withdraw, on a row without the mark, is
-// that of a machine the owner removed or authorised anew: it is no longer here under
-// that grant. While the list of machines is kept, nobody else can bring that about: a
-// machine in force can end another's grant, and leaves it here. Where the list was
+// that of a machine the owner removed or authorised anew, or of a borrowed one that
+// ended its own (gaveBack): it is no longer here under that grant. While the list of
+// machines is kept, nobody else can bring that about: a machine in force can end
+// another's grant, and leaves it here. Where the list was
 // lost, as after a restore, every earlier machine's grant reads as removed. After a no
 // it is the owner's again once they ask again.
 func (s *CoreServer) theOwnerRemoved(said string) bool {
+	_, refused, _ := s.DataStore.GetPendingIssuance(withdrawalRefusedKind + "-" + said)
+	return !refused && s.noLongerHereUnder(said)
+}
+
+// noLongerHereUnder reports whether the machine granted said is not on the list
+// under that grant.
+func (s *CoreServer) noLongerHereUnder(said string) bool {
 	rec, err := s.DataStore.GetCredential(said)
 	if err != nil || rec == nil || !schemas.IsControllerGrantSchema(rec.SchemaSAID) {
 		return false
 	}
-	_, refused, _ := s.DataStore.GetPendingIssuance(withdrawalRefusedKind + "-" + said)
 	g, _, err := s.controllers().Get(rec.HolderAID)
-	return err == nil && !refused && g.CredentialSAID != said
+	return err == nil && g.CredentialSAID != said
 }
 
 // keepToAsk keeps what p asks for until it is its turn. instead, if given, is
@@ -147,6 +156,11 @@ func (s *CoreServer) ask(p pendingIssuance, summary string) error {
 	if p.Revocation != nil {
 		detail = "Your Identity Agent says this was removed or replaced there. If you did not do that, refuse. " +
 			"What the grant says is read from the credential itself."
+		if s.gaveBack(p.Revokes) {
+			detail = "Your Identity Agent says that this machine, approved only for a while, ended its own authorisation, " +
+				"and is refused there already. Agree, and your published record says so too. " +
+				"What the grant says is read from the credential itself."
+		}
 	}
 	id, err := s.EnqueueSigningRequest(p.Spec.Issuer, p.Kind, summary, detail, p.interaction(), PresentationConsent)
 	if err == nil {
@@ -162,6 +176,37 @@ func (s *CoreServer) ask(p pendingIssuance, summary string) error {
 		}
 	}
 	return nil
+}
+
+// gaveBackKind marks a grant that the machine it was given to ended itself, so that
+// the owner, asked to withdraw it, is not told to refuse what they did not do.
+//
+// Only handleGiveBackMyPermission leads to it, for the grant of the machine whose
+// signature was checked, so no machine can have another's removal shown to the owner
+// in these words.
+const gaveBackKind = "gave-back"
+
+// markGaveBack records whether the machine granted said is ending that grant itself.
+func (s *CoreServer) markGaveBack(said string, itself bool) {
+	if said == "" {
+		return
+	}
+	id := gaveBackKind + "-" + said
+	if !itself {
+		if _, marked, _ := s.DataStore.GetPendingIssuance(id); marked {
+			_ = s.DataStore.DeletePendingIssuance(id)
+		}
+	} else if err := s.keepRow(id, pendingIssuance{Kind: gaveBackKind}); err != nil {
+		// It ends all the same: only the words the owner reads are the general ones.
+		log.Printf("[grants] that grant %s was given back could not be recorded: %v", said, err)
+	}
+}
+
+// gaveBack reports whether the machine granted said ended that grant itself, and is no
+// longer here under it: after a stop halfway it is marked and still in force.
+func (s *CoreServer) gaveBack(said string) bool {
+	_, marked, err := s.DataStore.GetPendingIssuance(gaveBackKind + "-" + said)
+	return err == nil && marked && s.noLongerHereUnder(said)
 }
 
 // errNothingToAsk is something kept that there is nothing to ask of the device

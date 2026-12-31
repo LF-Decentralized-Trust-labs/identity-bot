@@ -159,6 +159,9 @@ func (s *CoreServer) withdrawInTurn(rec *store.CredentialRecord, owner bool) (bo
 // given, and asks for a backup, as one is asked for when a credential is issued.
 func (s *CoreServer) recordWithdrawn(said, status string) error {
 	err := s.DataStore.UpdateCredentialStatus(said, status)
+	if status == "revoked" {
+		s.markGaveBack(said, false) // nothing is left to ask the owner
+	}
 	if err == nil {
 		s.notifyBackupEvent(backup.EventCredential)
 	}

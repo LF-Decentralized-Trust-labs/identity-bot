@@ -8,6 +8,7 @@
 **Amended:** 2026-12-13 — A machine is admitted only once the key log kept here holds what the identity's witnesses hold (see the paragraph before "Consequences")
 **Amended:** 2026-12-22 — A machine's removal is sent until every witness holds it, and the owner is told how many do (the last paragraph before "Limits")
 **Amended:** 2026-12-26 — The owner's list says when each machine was last seen, and whether it calls itself a laptop or a desktop; neither decides anything (the last section before "Consequences")
+**Amended:** 2026-12-30 — Where a borrowed machine ended its own grant, the device that holds the key is told so when it is asked to withdraw it (see "Decision", what the device is asked)
 **Relates to:** ADR-042 (How an agent is reached, and who may manage it), ADR-038 (Who claims a machine is not who owns what it founds), ADR-027 (Hardware-gated signing-key custody)
 
 ## Context
@@ -138,18 +139,21 @@ kept here, whose anchor the key log does not hold, is the one the device is aske
 credential is revoked once, by one event. A grant is listed as `not_asked` until the device
 has been asked, and the Activity list says once for each grant, by its kind and name, that it
 was, or that it could not be. The device is asked for one thing at a time, and one function
-(`askNext`) chooses the next: first what only the owner asks for, removals and then new
-machines, after that everything a machine in force can ask for too, and within each of these
+(`askNext`) chooses the next: first the grants of machines that are gone, removed by the owner or,
+for a machine approved only for a while, ended by itself (ADR-050); then new machines, which only
+the owner asks for; after that everything a machine in force can ask for too, and within each of these
 first come, first served. What is before the device stays there until it is answered or its
 time is over, and what can't be asked for now is passed over and kept. So a removal left
 unanswered holds up a new machine until the owner says yes or no. A removal stays the owner's
 when it expires, when a place in the key log fills and when the key changes; after a refusal
 it is theirs again once they ask again, and not when a machine does. The withdrawal of a
-machine's grant that has no mark of who asked, as an earlier version kept it, is the owner's
+machine's grant that has no mark of who asked, as an earlier version kept it, is treated as the owner's
 where the machine is no longer here under that grant. A withdrawal's request names the grant
 from its credential (kind, name, a machine's key or what may be done, and when it was issued;
 names and capabilities quoted, and cut where they are long), and says that it is the Identity
-Agent's word that it was removed. One the device refuses, which may be
+Agent's word that it was removed. Where the machine ended its own grant, the request says that
+instead, and does not tell the owner to refuse what they did not do. Only a request signed by that
+machine, to end its own grant, leads to those words. One the device refuses, which may be
 the owner's choice, is not, and the grant is listed, in the waiting list and the log
 check, as removed but still authorised in the published record, with the way to ask
 again. Nothing already asked of the device, or already done, is asked of it again: a

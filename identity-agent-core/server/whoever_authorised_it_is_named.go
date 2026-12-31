@@ -489,6 +489,7 @@ func (s *CoreServer) grantController(g ControllerGrant, now time.Time, by corety
 	// withdrawal is asked of that device ahead of the new grant, which waits
 	// behind it.
 	if had && before.CredentialSAID != "" {
+		s.markGaveBack(before.CredentialSAID, false) // the owner replaces it
 		switch err := s.keyCanSign(); {
 		case errors.Is(err, errKeyElsewhere):
 			rec, gerr := s.DataStore.GetCredential(before.CredentialSAID)
@@ -571,25 +572,48 @@ func (s *CoreServer) issueControllerGrant(g ControllerGrant, by coretypes.Author
 // withdrawal: someone removing a stolen laptop must never be told to wait for
 // a key log.
 func (s *CoreServer) revokeController(aid string) error {
+	_, err := s.revokeControllerIf(aid, nil)
+	return err
+}
+
+// revokeControllerIf is revokeController where mayEnd, asked of the grant as it
+// is once nothing else can change it, refuses nothing. Where it refuses, or the
+// machine is not on the list, nothing is touched. Nil asks nothing, and is the owner's
+// removal; with mayEnd it is the machine itself that ends its grant. It reports whether
+// the machine was on the list and was taken off it.
+func (s *CoreServer) revokeControllerIf(aid string, mayEnd func(ControllerGrant) error) (bool, error) {
 	defer s.controllers().forgetSeenOfTheRemoved() // last, once every lock is let go
-	// A grant waiting for the device that holds the key is withdrawn with
-	// the machine, so signing it later grants nothing.
-	defer s.withdrawWaitingFor(aid)
 	s.grantsMu.Lock()
 	defer s.grantsMu.Unlock()
 	g, had, err := s.controllers().Get(aid)
-	if err != nil {
-		return err
+	if mayEnd != nil {
+		if err != nil || !had {
+			return false, err
+		}
+		if err := mayEnd(g); err != nil {
+			return false, err
+		}
 	}
+	// A grant waiting for the device that holds the key is withdrawn with
+	// the machine, so signing it later grants nothing. Before the lock is let
+	// go, so that one made for the machine since is not taken for it.
+	defer s.withdrawWaitingFor(aid)
+	if err != nil {
+		return false, err
+	}
+	// Before it is taken off the list, so that a stop in between leaves the grant in
+	// force and marked, never withdrawn in the wrong words.
+	s.markGaveBack(g.CredentialSAID, mayEnd != nil)
 	if err := s.controllers().Revoke(aid); err != nil {
-		return err
+		s.markGaveBack(g.CredentialSAID, false)
+		return false, err
 	}
 	s.EventHub.AskAgain()
 	if had && g.CredentialSAID != "" {
 		s.withdrawOrSay(g.CredentialSAID)
 		s.forgetTheRemovalOnceMarked(g.CredentialSAID)
 	}
-	return nil
+	return had, nil
 }
 
 // withdrawTheGrantsOfRetiredAppBackEnds takes away, once, every machine that
