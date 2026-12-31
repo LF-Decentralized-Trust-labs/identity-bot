@@ -915,10 +915,9 @@ func (s *Service) ReceiveSignedEvent(signerAID string, rawEvent []byte, sigs []s
 		if err := s.enrollWitnessingFor(signerAID, enrolAs); err != nil {
 			return nil, err
 		}
+		// Held under its delegator, with no contact made for it: who is a
+		// contact is the owner's to say.
 		s.recordDelegate(signerAID, enrolUnder)
-		if err := s.keepDelegateAsContact(signerAID); err != nil {
-			return nil, err
-		}
 	}
 
 	now := NowRFC3339()

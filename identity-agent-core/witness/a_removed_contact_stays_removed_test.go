@@ -2,7 +2,7 @@ package witness
 
 import (
 	"context"
-	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -130,28 +130,37 @@ func TestAContactRemovedWhileItsRequestIsAnsweredStaysRemoved(t *testing.T) {
 	}
 }
 
-// busyContacts cannot save a contact.
-type busyContacts struct{ *memContacts }
-
-func (busyContacts) SaveContact(store.ContactRecord) error { return errors.New("the store is busy") }
-
-// The delegate of an identity this agent witnesses for becomes a contact with its
-// first event. Where that cannot be saved, whose delegate it is is still known.
-func TestADelegateBecomesAContactAndItsDelegatorIsKnown(t *testing.T) {
-	for _, busy := range []bool{false, true} {
-		d := newDelegation(t)
-		d.approved(t)
-		if busy {
-			d.w.Contacts = busyContacts{d.mc}
-		}
-		if _, err := d.send(d.delegate, d.dipB64, d.delegateSeed); (err != nil) != busy {
-			t.Errorf("busy %v: answered %v", busy, err)
-		}
-		if c, _ := d.mc.GetContact(d.delegate); (c == nil) != busy || c != nil && c.Status != "accepted" {
-			t.Errorf("busy %v: the contact is %+v", busy, c)
-		}
-		if of := d.w.delegateOf(d.delegate); of != d.org {
-			t.Errorf("busy %v: it is the delegate of %q", busy, of)
-		}
+// Witnessing for the delegate of an identity this agent witnesses for makes it no
+// contact, and leaves one the owner has as it is.
+func TestADelegateIsWitnessedAndItsContactIsTheOwnersAlone(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		held *store.ContactRecord
+	}{
+		{"never a contact, or removed", nil},
+		{"declined", &store.ContactRecord{Alias: "Bob", Status: "rejected"}},
+		{"accepted", &store.ContactRecord{Alias: "Bob", Status: "accepted", ContactCategory: "trusted"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := newDelegation(t)
+			d.approved(t)
+			if c.held != nil {
+				c.held.AID = d.delegate
+				d.mc.contacts[d.delegate] = *c.held
+			}
+			for i, ev := range []string{d.dipB64, d.interaction(t, d.delegate, d.delegate, 1)} {
+				out, err := d.send(d.delegate, ev, d.delegateSeed)
+				if err != nil || out["receipt"] == nil {
+					t.Fatalf("event %d: %v (%v)", i, out, err)
+				}
+			}
+			got, err := d.mc.GetContact(d.delegate)
+			if err != nil || !reflect.DeepEqual(got, c.held) {
+				t.Errorf("the contact is %+v (%v), want %+v", got, err, c.held)
+			}
+			if of := d.w.delegateOf(d.delegate); of != d.org {
+				t.Errorf("it is the delegate of %q", of)
+			}
+		})
 	}
 }
