@@ -1137,6 +1137,14 @@ func (s *Service) LoadConfig() (Config, error) {
 
 // ReceiveArchive stores an opaque archive on a backup-only device (ACT2 boundary).
 func (s *Service) ReceiveArchive(identityAID string, data []byte) (string, error) {
+	return s.ReceiveArchiveFrom(identityAID, int64(len(data)), bytes.NewReader(data))
+}
+
+// ReceiveArchiveFrom is ReceiveArchive for an archive that is still arriving. It
+// goes into a file a piece at a time, so its size costs no memory, and gets its
+// name only once archive has ended without an error. size is what is expected,
+// or 0 when that is not known.
+func (s *Service) ReceiveArchiveFrom(identityAID string, size int64, archive io.Reader) (string, error) {
 	// Whether this machine will hold this at all, before a byte is written.
 	//
 	// This route is PUBLIC, so "the caller" is any host that can open a
@@ -1153,7 +1161,7 @@ func (s *Service) ReceiveArchive(identityAID string, data []byte) (string, error
 	}
 
 	dir := filepath.Join(s.DataDir, "backup_receive", identityAID)
-	if err := cfg.Offer.RoomFor(s.DataDir, int64(len(data))); err != nil {
+	if err := cfg.Offer.RoomFor(s.DataDir, size); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -1170,17 +1178,23 @@ func (s *Service) ReceiveArchive(identityAID string, data []byte) (string, error
 	// worse than a lost archive: two interleaved writes leave one file with
 	// parts of both under a name that looks like a complete archive.
 	//
-	// atomicfile.Create writes each push to its own temporary, flushes it, and
+	// Each push goes to its own temporary, is flushed, and atomicfile.Place
 	// links it to the name only if the name is free, so a push that loses the
 	// race moves on to the next name, and a transfer that dies partway leaves
 	// nothing under any name that looks restorable.
 	base := time.Now().UTC().Format("20060102-150405")
+	tmp, err := atomicfile.TempFrom(filepath.Join(dir, base+archiveSuffix),
+		&whileThereIsRoom{r: archive, offer: cfg.Offer, dir: s.DataDir}, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp)
 	for n := 0; ; n++ {
 		path := filepath.Join(dir, base+archiveSuffix)
 		if n > 0 {
 			path = filepath.Join(dir, fmt.Sprintf("%s-%d%s", base, n, archiveSuffix))
 		}
-		err := atomicfile.Create(path, data, 0600)
+		err := atomicfile.Place(tmp, path)
 		if err == nil {
 			return path, nil
 		}

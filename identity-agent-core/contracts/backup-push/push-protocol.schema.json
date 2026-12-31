@@ -7,7 +7,8 @@
     {
       "title": "PushRequest",
       "type": "object",
-      "required": ["protocol_version", "archive_b64", "archive_size", "sent_at"],
+      "description": "identity_aid stands before archive_b64, at most 64 KiB stand before and after the archive, and no field is named twice: the receiver decides whether it holds archives for that identity before it reads one.",
+      "required": ["protocol_version", "identity_aid", "archive_b64", "archive_size", "sent_at"],
       "properties": {
         "protocol_version": { "type": "integer", "const": 1 },
         "identity_aid": { "type": "string" },

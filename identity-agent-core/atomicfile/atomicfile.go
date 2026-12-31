@@ -6,8 +6,10 @@
 package atomicfile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -85,6 +87,21 @@ func Create(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	defer os.Remove(tmp)
+	return Place(tmp, path)
+}
+
+// TempFrom writes everything r gives to a new file beside path, flushed and
+// readable as perm, and returns its name: for contents too large to hold in
+// memory. The caller gives it its name with Place, and removes it whether or
+// not that worked. When r or the write fails, nothing is left.
+func TempFrom(path string, r io.Reader, perm fs.FileMode) (string, error) {
+	return writeTempFrom(path, r, perm)
+}
+
+// Place gives tmp, a file TempFrom wrote, the name path if nothing is there
+// yet, as Create does. tmp stays for the caller to remove, or to try another
+// name with.
+func Place(tmp, path string) error {
 	if err := beforePlacing(); err != nil {
 		return err
 	}
@@ -210,6 +227,10 @@ func createWithoutLink(tmp, path string) error {
 // The name starts with path's own base name, so anything that recognises a
 // file by its prefix recognises its temporary too.
 func writeTemp(path string, data []byte, perm fs.FileMode) (string, error) {
+	return writeTempFrom(path, bytes.NewReader(data), perm)
+}
+
+func writeTempFrom(path string, r io.Reader, perm fs.FileMode) (string, error) {
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return "", err
@@ -220,7 +241,7 @@ func writeTemp(path string, data []byte, perm fs.FileMode) (string, error) {
 		os.Remove(name)
 		return "", err
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := io.Copy(f, r); err != nil {
 		return fail(err)
 	}
 	if err := f.Sync(); err != nil {

@@ -7,8 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"identity-agent-core/diskspace"
 )
 
 // Holding somebody else's archive is something a machine OFFERS, not something
@@ -167,18 +165,24 @@ func (o Offer) MayAccept(aid string, alreadyHeld bool) error {
 }
 
 // RoomFor reports whether an archive of this size can be stored without eating
-// into the reserve.
+// into the reserve. A size of 0 asks about the archive that is being written:
+// whether what has arrived of it already does.
 //
 // Refusing an archive that will not fit is not the harsh option. The harsh
 // option is accepting it, failing partway, and leaving a destination that
 // reports success and holds a truncated file.
 func (o Offer) RoomFor(dir string, size int64) error {
-	free, err := diskspace.FreeBytes(dir)
+	free, err := freeBytes(dir)
 	if err != nil {
 		// Could not ask the filesystem. Accepting is the safer direction here:
 		// refusing every archive because a stat failed would turn an unreadable
 		// disk into an outage for everyone pointed at this machine.
 		return nil
+	}
+	if size == 0 && free < o.ReserveBytes {
+		return &RefusedToHold{Reason: fmt.Sprintf(
+			"this machine is full. It has %s free and keeps %s in reserve. Your "+
+				"earlier archives are untouched", human(free), human(o.ReserveBytes))}
 	}
 	if free-size < o.ReserveBytes {
 		return &RefusedToHold{Reason: fmt.Sprintf(
