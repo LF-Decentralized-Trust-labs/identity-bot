@@ -105,6 +105,9 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/recovery/retrieve":    "an archive is the identity to anyone who can open it",
 	"POST /api/backup/export":        "an archive is the identity to anyone who can open it",
 	"POST /api/backup/pull/{destID}": "this pulls back an archive, and an archive is the identity to anyone who can open it",
+	// What this machine holds for somebody else is a copy they count on, and
+	// giving it up is the owner's as giving up a share is.
+	"DELETE /api/backup/held/{identityAID}": "deleting the backups held for somebody else takes away a copy they count on",
 	// POST /api/backup/owners-copy is deliberately not here. It hands over
 	// only an archive whose every way in is sealed to an owner's key, and
 	// refuses any other, so the reason above does not hold for it: the

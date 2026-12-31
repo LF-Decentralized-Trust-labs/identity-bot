@@ -10,6 +10,7 @@
 **Amended:** 2026-12-24 — answering a restore that waits for an owner's approval is on the owner-only list, and a check follows every route to the owner's keys (see Amendment 8)
 **Amended:** 2026-12-24 — a schema says who may have its credentials issued, and making, changing and ending a guardianship, and reading the grants there are to look through, are on the owner-only list (see Amendment 9)
 **Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
+**Amended:** 2026-12-26 — deleting the backups held for somebody else (`DELETE /api/backup/held/{identityAID}`) is on the owner-only list (see "backups" under Decision)
 **Amended:** 2026-12-28 — an action can say that it needs no score, which is not the same as saying nothing (see Decision, the first question of the one check)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
@@ -52,7 +53,8 @@ opens them to a controller. They are:
 - recovery: verifying a recovery archive, starting, activating or cancelling a
   recovery, setting who holds a recovery and the duress policy, and agreeing to
   hold, approving or giving up a share of somebody else's recovery;
-- backups: retrieving, exporting or pulling back an archive;
+- backups: retrieving, exporting or pulling back an archive, and deleting the
+  backups this machine holds for somebody else;
 - who may act: inviting and redeeming signers, asking the inviting app what it
   published for an invite this Identity Agent redeemed, checking the owners an ownership
   ceremony brings in and signing its rotation with the key this device derived for the

@@ -197,6 +197,8 @@ func TestTheOwnerOnlyListIsTheOneTheADRRecords(t *testing.T) {
 		"POST /api/recovery/retrieve",
 		"POST /api/backup/export",
 		"POST /api/backup/pull/{destID}",
+		// Deleting the backups this machine holds for somebody else.
+		"DELETE /api/backup/held/{identityAID}",
 		"POST /api/sign",
 		"POST /api/events/signature",
 		// Key events, which ADR-050 lists under who the owner is, prepared and
