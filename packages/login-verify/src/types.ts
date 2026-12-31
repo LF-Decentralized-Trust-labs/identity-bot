@@ -154,6 +154,10 @@ export interface VerifyAssertionOptions {
   /** The score the challenge asked for (`requested_score`); omit when it asked
    *  for none. With `required: true` the assertion must meet it. */
   requestedScore?: RequestedScore;
+  /** When the challenge ends: its `expiry`, as it came. An answer more than
+   *  30 seconds after it is refused. Pass it for a challenge your Identity Agent made, whose nonce does
+   *  not say; one from `createChallenge` is held to its end without it. */
+  challengeExpiry?: string;
   maxSkewSeconds?: number;
 }
 
