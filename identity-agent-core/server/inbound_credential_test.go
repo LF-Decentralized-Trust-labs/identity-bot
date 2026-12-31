@@ -33,7 +33,7 @@ func TestTheIssuerComesFromTheEnvelopeNotTheBody(t *testing.T) {
 	raw := []byte(`{"said":"` + said + `","acdc_json":"` + acdc + `","issuer_aid":"ESOMEBODY-TRUSTED","credential_type":"employment"}`)
 
 	if err := (credentialIssuance{}).Perform(s, InboundMessage{
-		ToAID: "EOURS", FromAID: "EREALISSUER", Type: didcomm.TypeCredentialIssuance, Body: raw,
+		ToAID: "Eholder", FromAID: "EREALISSUER", Type: didcomm.TypeCredentialIssuance, Body: raw,
 	}); err != nil {
 		t.Fatalf("a credential from an accepted contact was refused: %v", err)
 	}
