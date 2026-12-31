@@ -434,6 +434,9 @@ class BackupStatus {
 }
 
 class BackupConfig {
+  /// The tiers every backup is collected with, whatever a request names.
+  static const everyTier = ['tier1', 'tier2', 'tier3'];
+
   bool enabled;
   List<String> defaultTiers;
   List<BackupDestination> destinations;
@@ -443,7 +446,7 @@ class BackupConfig {
 
   BackupConfig({
     this.enabled = false,
-    this.defaultTiers = const ['tier1', 'tier2'],
+    this.defaultTiers = everyTier,
     this.destinations = const [],
     this.scheduleDaily = true,
     this.wifiOnlyTier23 = true,
@@ -453,8 +456,7 @@ class BackupConfig {
   factory BackupConfig.fromJson(Map<String, dynamic> json) {
     return BackupConfig(
       enabled: json['enabled'] ?? false,
-      defaultTiers:
-          List<String>.from(json['default_tiers'] ?? ['tier1', 'tier2']),
+      defaultTiers: List<String>.from(json['default_tiers'] ?? everyTier),
       destinations: (json['destinations'] as List<dynamic>? ?? [])
           .map((d) => BackupDestination.fromJson(d as Map<String, dynamic>))
           .toList(),
@@ -652,7 +654,6 @@ class BackupService {
   /// same key that would have been derived anyway.
   static Future<Map<String, dynamic>> exportNow({
     String? passphrase,
-    List<String>? tiers,
     String? destPath,
   }) async {
     final resp = await _client.post(
@@ -660,7 +661,6 @@ class BackupService {
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
         if (passphrase != null) 'passphrase': passphrase,
-        if (tiers != null) 'tiers': tiers,
         if (destPath != null) 'dest_path': destPath,
       }),
     );

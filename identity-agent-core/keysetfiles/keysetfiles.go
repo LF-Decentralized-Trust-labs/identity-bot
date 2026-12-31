@@ -227,6 +227,13 @@ func IsTheNote(raw []byte) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte(strings.TrimSpace(theNote)))
 }
 
+// IsTheNotesDigest is IsTheNote for a file of which only the digest is known, as
+// an archive's header names it.
+func IsTheNotesDigest(qb64 string) bool {
+	note, err := iacrypto.Blake3QB64([]byte(theNote))
+	return err == nil && qb64 == note
+}
+
 // SealedFiles is the sealed keysets' files, relative to dataDir and in order.
 // The device key is not one of them.
 func SealedFiles(dataDir string) ([]string, error) {

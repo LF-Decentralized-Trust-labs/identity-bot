@@ -67,7 +67,8 @@ import (
 //     has a marker that is not the marker now, and so has a copy with no
 //     marker recorded at all. Such a copy is behind whatever the device
 //     holds, and is replaced at the first start of the software that signs,
-//     without any archive being read to find that out.
+//     without any archive being read to find that out. The same holds for
+//     every copy recorded before each copy held every tier (EveryTier).
 //
 //  7. A copy a day old is replaced the same way (ACopyIsKeptFor). The marker
 //     sees what comes back from nothing but a backup; what an Identity Agent
@@ -151,10 +152,10 @@ func (s *Service) WhatACopyMustHold() (marker string, anything bool, err error) 
 		return "", false, err
 	}
 	h := hmac.New(sha256.New, key)
-	// The 2 is that a copy is signed by its identity: every copy recorded
-	// under 1 was made before that, is not a copy a restore takes, and so is
-	// behind (rule 6).
-	h.Write([]byte("what a copy must hold, 2\n"))
+	// The 3 is that a copy is signed by its identity (from 2) and holds every
+	// tier (from 3): every copy recorded under a number before may be neither,
+	// and so is behind (rule 6).
+	h.Write([]byte("what a copy must hold, 3\n"))
 	h.Write(held)
 	h.Write(sealedTo)
 	h.Write(files)
@@ -458,6 +459,9 @@ func (s *Service) WriteACopyOnThisDevice(mnemonic, seedB64, passphrase, name str
 
 func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name string, tiers []string, asked WhoAsked) (*ExportResult, error) {
 	dir := filepath.Join(s.DataDir, "exports")
+	// A copy that is there under this name in other capitals, where they do not
+	// tell two files apart, is the one that is replaced: it keeps its one name.
+	name = listedAs(dir, name)
 	// An archive left half written by a device that stopped is no archive.
 	if stale, err := filepath.Glob(filepath.Join(dir, "*"+archiveBeingWritten)); err == nil {
 		for _, path := range stale {
@@ -482,7 +486,7 @@ func (s *Service) writeACopyOnThisDevice(mnemonic, seedB64, passphrase, name str
 	if err != nil {
 		return nil, err
 	}
-	if lacks := result.messagingKeysLeftOut; lacks != nil && !*lacks {
+	if lacks := result.messagingKeysLeftOut; lacks != nil && len(lacks) == 0 {
 		s.letTheCopyThatHeldTheMessagingKeysGo(true)
 	}
 	// Only the newest few are kept, or asking on every opening fills the disk.

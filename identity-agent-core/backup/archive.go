@@ -63,7 +63,7 @@ type ExportResult struct {
 	SnapshotType string
 
 	// messagingKeysLeftOut is the Collector's MessagingKeysLeftOut.
-	messagingKeysLeftOut *bool
+	messagingKeysLeftOut []string
 
 	// VerifiedAtCreation says the finished bytes carry their identity's
 	// signature, and were decrypted with the content key, before it was

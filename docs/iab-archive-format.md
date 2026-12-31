@@ -68,7 +68,7 @@ The manifest is cleartext JSON. It is the `Manifest` struct in `backup/format.go
 | `format_version` | integer | Format version of this file. Always written as `3` (section 8). A reader refuses anything greater than the version it knows. |
 | `created_at` | string | RFC 3339 UTC timestamp of archive creation. Informational; nothing reads it back. |
 | `identity_aid` | string, optional | The AID of the identity this archive belongs to. A label only — omitted when the store has no identity. Recovery uses it to report which identity an archive claims to be, and prefers the AID inside the decrypted `identity_state` when both are present (`recovery/service.go`). |
-| `tiers` | array of string | Which tiers were requested: `tier1`, `tier2`, `tier3`. Defaults to `["tier1"]`. Informational on read; nothing validates it against the sections actually present. |
+| `tiers` | array of string | Which tiers the archive was collected with: `tier1`, `tier2`, `tier3`. Every archive an Identity Agent makes names all three; an older one may name fewer. Informational on read; nothing validates it against the sections actually present. |
 | `snapshot_type` | string | `full` or `delta`. Records whether this archive holds everything collected or only tier 1 plus changed tier 2/3 sections. Nothing on the read path treats a delta differently — see section 7. |
 | `sections` | array | One entry per section in the payload, in payload order. Each has `name`, `digest_blake3_qb64` and `size_plaintext`. This is what makes the payload integrity-checkable. |
 | `key_slots` | array | The wrapped copies of the content key. See section 4. |
@@ -240,7 +240,8 @@ Sections come from `Collector.Collect` in `backup/collector.go`. Requesting `tie
 | `file:<path>` | One file from the data directory, at `<path>` relative to it with forward slashes, restored to the same path. One name is restored elsewhere: `file:sandbox.db`, the activity log under the name older builds kept it by, is restored as `activity.db`, unless the archive also carries `file:activity.db`, in which case it is a stale copy and is dropped, and the restore says so. Every file is carried except a short list excluded by name, each with its reason, in `skipReason` in `backup/everything_this_device_holds.go`. A SQLite database, recognised by its header, is copied through SQLite rather than read as bytes, so the transactions still in its write-ahead log are not lost. The core names none of these files: a database an add-on keeps in the data directory, such as an AI memory store, is carried because it is there. |
 | `not_carried` | What the sweep deliberately left out, as JSON: each path, the reason, and its size. |
 
-Tier 3 is in the default tiers (`DefaultConfig` in `backup/config.go`). It writes no
+Every archive an Identity Agent makes is collected with all three tiers (`EveryTier` in
+`backup/format.go`), whatever its stored configuration or a request names. Tier 3 writes no
 `external_pointers`.
 
 **Delta archives.** When the snapshot type is `delta`, `FilterDeltaBundle` in
@@ -386,7 +387,7 @@ Things the format defines or records but that no code path completes.
   decrypted and integrity-checked but never applied.
 - **`DeltaStateHMAC` is dead code.** Defined at `backup/crypto.go:250`, called from nowhere.
   Its own comment describes it as a placeholder.
-- **`tiers` is not enforced.** Written from the request; no reader compares it against the
+- **`tiers` is not enforced.** Written from what was collected; no reader compares it against the
   sections actually present.
 - **`EncodeB64`'s comment contradicts its behaviour.** `backup/crypto.go:256` says "standard
   base64 without padding"; the code uses `base64.StdEncoding`, which pads.

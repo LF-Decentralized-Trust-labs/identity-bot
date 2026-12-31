@@ -294,7 +294,7 @@ func (sch *Scheduler) runBackup(reason string) {
 	if reason == string(EventManual) {
 		asked = APersonAsked
 	}
-	_, err = sch.svc.exportAskedBy(mnemonic, seedB64, "", "", cfg.DefaultTiers, reason, asked)
+	_, err = sch.svc.exportAskedBy(mnemonic, seedB64, "", "", nil, reason, asked)
 	if err != nil {
 		log.Printf("[backup] %s export failed: %v", reason, err)
 		return

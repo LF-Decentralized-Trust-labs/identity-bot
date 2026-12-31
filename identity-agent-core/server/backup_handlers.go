@@ -56,11 +56,10 @@ func (s *CoreServer) mountBackupRoutes(r chi.Router) {
 }
 
 type backupExportRequest struct {
-	Mnemonic     string   `json:"mnemonic"`
-	Passphrase   string   `json:"passphrase,omitempty"`
-	DestPath     string   `json:"dest_path,omitempty"`
-	Tiers        []string `json:"tiers,omitempty"`
-	BIP39SeedB64 string   `json:"bip39_seed_b64,omitempty"`
+	Mnemonic     string `json:"mnemonic"`
+	Passphrase   string `json:"passphrase,omitempty"`
+	DestPath     string `json:"dest_path,omitempty"`
+	BIP39SeedB64 string `json:"bip39_seed_b64,omitempty"`
 }
 
 func (s *CoreServer) backupService() *backup.Service {
@@ -162,7 +161,7 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	//
 	// Written through the one way a copy is written on this device, which
 	// keeps the newest few and records what this one holds.
-	result, err := s.backupService().WriteACopyOnThisDevice(req.Mnemonic, seed, req.Passphrase, name, req.Tiers)
+	result, err := s.backupService().WriteACopyOnThisDevice(req.Mnemonic, seed, req.Passphrase, name, nil)
 	if errors.Is(err, backup.ErrBeingFounded) {
 		writeError(w, http.StatusConflict, "This machine is being founded", err.Error())
 		return
@@ -190,6 +189,10 @@ func (s *CoreServer) handleBackupExport(w http.ResponseWriter, r *http.Request) 
 	var didNotFinish *backup.ErrABackupDidNotFinish
 	if errors.As(err, &didNotFinish) {
 		writeRefused(w, http.StatusConflict, "this backup is not being tried again yet", err)
+		return
+	}
+	if errors.Is(err, backup.ErrTheNameIsOfACopyThatIsKept) {
+		writeError(w, http.StatusConflict, "A copy of this name is kept", err.Error())
 		return
 	}
 	if err != nil {
@@ -349,9 +352,9 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		// chose.
 		//
 		// What a controller may still change here cannot open anything or decide
-		// who can: whether and when backups run, which tiers they carry, where
-		// they go (ADR-050 has a controller manage destinations; on a machine with
-		// owners, what reaches a destination is sealed to the owners alone), the
+		// who can: whether and when backups run, where they go (ADR-050 has a
+		// controller manage destinations; on a machine with owners, what
+		// reaches a destination is sealed to the owners alone), the
 		// redundancy warning it has read, and what this machine offers to hold
 		// for others, which PUT /api/backup/offer already opens to it. Switching
 		// enabled off stops scheduled backups; status shows it.
