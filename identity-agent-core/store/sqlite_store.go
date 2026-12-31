@@ -313,6 +313,9 @@ func scanEvents(rows *sql.Rows) ([]EventRecord, error) {
 		}
 		events = append(events, e)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the key log broke off: %w", err)
+	}
 	if events == nil {
 		events = []EventRecord{}
 	}
@@ -590,6 +593,9 @@ func scanContacts(rows *sql.Rows) ([]ContactRecord, error) {
 		}
 		contacts = append(contacts, c)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the contacts broke off: %w", err)
+	}
 	if contacts == nil {
 		contacts = []ContactRecord{}
 	}
@@ -668,6 +674,9 @@ func (s *SQLiteStore) scanTasks(rows *sql.Rows) ([]TaskRecord, error) {
 			return nil, fmt.Errorf("failed to scan task: %w", err)
 		}
 		tasks = append(tasks, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the tasks broke off: %w", err)
 	}
 	if tasks == nil {
 		tasks = []TaskRecord{}
@@ -753,6 +762,9 @@ func (s *SQLiteStore) scanShareActions(rows *sql.Rows) ([]ShareAction, error) {
 		}
 		a.IsEnabled = isEnabled == 1
 		actions = append(actions, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the share actions broke off: %w", err)
 	}
 	if actions == nil {
 		actions = []ShareAction{}
@@ -874,6 +886,9 @@ func (s *SQLiteStore) GetPendingRequests() ([]PendingRequest, error) {
 		}
 		requests = append(requests, r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the pending requests broke off: %w", err)
+	}
 	if requests == nil {
 		requests = []PendingRequest{}
 	}
@@ -986,6 +1001,9 @@ func (s *SQLiteStore) GetPresentations() ([]PresentationRecord, error) {
 			return nil, fmt.Errorf("failed to scan presentation: %w", err)
 		}
 		pres = append(pres, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the presentations broke off: %w", err)
 	}
 	if pres == nil {
 		pres = []PresentationRecord{}
@@ -1324,6 +1342,9 @@ func (s *SQLiteStore) GetCredentialsFiltered(role, status string) ([]CredentialR
 		}
 		creds = append(creds, r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the credentials broke off: %w", err)
+	}
 	if creds == nil {
 		creds = []CredentialRecord{}
 	}
@@ -1359,6 +1380,9 @@ func (s *SQLiteStore) GetCredentialSchemas() ([]CredentialSchemaRecord, error) {
 			return nil, fmt.Errorf("failed to scan credential schema: %w", err)
 		}
 		schemas = append(schemas, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the credential schemas broke off: %w", err)
 	}
 	if schemas == nil {
 		schemas = []CredentialSchemaRecord{}
@@ -1705,6 +1729,9 @@ func (s *SQLiteStore) scanGuardianships(rows *sql.Rows) ([]GuardianshipRecord, e
 		}
 		records = append(records, r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the guardianships broke off: %w", err)
+	}
 	if records == nil {
 		records = []GuardianshipRecord{}
 	}
@@ -1873,6 +1900,9 @@ func (s *SQLiteStore) scanServiceProviders(rows *sql.Rows) ([]ServiceProviderRec
 			r.Configuration = map[string]string{}
 		}
 		records = append(records, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the service providers broke off: %w", err)
 	}
 	if records == nil {
 		records = []ServiceProviderRecord{}

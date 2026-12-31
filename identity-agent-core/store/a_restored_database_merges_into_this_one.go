@@ -680,7 +680,9 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 	// it would duplicate rows on every restore.
 	if counter, err := rowCounterOf(ctx, conn, name); err != nil {
 		return err
-	} else if counter != "" && hasNaturalIdentity(ctx, conn, name) {
+	} else if known, err := hasNaturalIdentity(ctx, conn, name); err != nil {
+		return err
+	} else if counter != "" && known {
 		kept := shared[:0:0]
 		for _, c := range shared {
 			if c != `"`+counter+`"` {
@@ -990,10 +992,10 @@ func rowCounterOf(ctx context.Context, conn *sql.Conn, table string) (string, er
 
 // hasNaturalIdentity reports whether the table has a unique index of its own,
 // apart from the primary key.
-func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) bool {
+func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) (bool, error) {
 	idx, err := conn.QueryContext(ctx, fmt.Sprintf(`PRAGMA main.index_list("%s")`, table))
 	if err != nil {
-		return false
+		return false, fmt.Errorf("inspect the indexes of %s: %w", table, err)
 	}
 	defer idx.Close()
 	for idx.Next() {
@@ -1004,13 +1006,16 @@ func hasNaturalIdentity(ctx context.Context, conn *sql.Conn, table string) bool 
 			partial      int
 		)
 		if err := idx.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
-			return false
+			return false, fmt.Errorf("inspect the indexes of %s: %w", table, err)
 		}
 		if unique == 1 && partial == 0 && origin != "pk" {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	if err := idx.Err(); err != nil {
+		return false, fmt.Errorf("inspect the indexes of %s: %w", table, err)
+	}
+	return false, nil
 }
 
 // mergeDuplicityAlerts adds the backup's alerts to this database's, and lets a
