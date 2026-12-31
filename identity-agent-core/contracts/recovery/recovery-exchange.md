@@ -261,7 +261,10 @@ holds the restore expectation that token belongs to (ADR-034 Amendment 3) and
 no other exchange. The token, the machine's state and a declared length over
 the cap are judged before any of the body is read; the body is read as it
 streams, refused the moment it passes the cap. A begin while an exchange is
-held is `exchange_in_progress`. The machine
+held is `exchange_in_progress`. What the machine holds is asked again once the
+archive has arrived: one that holds an identity by then is
+`machine_holds_an_identity`, and one that has answered a check
+`check_machine_spent`. The machine
 checks the header (one form, eligible), mints the exchange identifier, the
 expiry and a fresh X25519 restore key held in memory only, and answers the
 offer below without an attestation.
@@ -520,7 +523,8 @@ a code and leaves the exchange `offered`.
 3. `owner_aid` is the owner identity the expectation names; `attestation_nonce`
    is one it attested for this exchange.
 4. The signatures meet X's threshold under the key state of the carried X log,
-   which verifies.
+   which verifies. The sealed key has the digest the approval names
+   (`sealed_key_mismatch`).
 5. X's log as X's witnesses hold it, where X names witnesses, is the carried
    log or extends it and puts the same keys in force; otherwise it is judged as
    ADR-087 decision 4 says. Now the exchange moves to `opening`; every later
@@ -540,9 +544,8 @@ a code and leaves the exchange `offered`.
    owners name its keys and X meets the owners' next threshold alone, the
    approval's `owner_key` opens the digest X committed to; where X does not,
    the approval names no owner key (`owner_key_not_committed` either way).
-7. The ciphertext's digest; the sealed
-   key's digest; HPKE opens it with the machine's own `aad`; the key matches the
-   commitment.
+7. The ciphertext's digest; HPKE opens the sealed key with the machine's own
+   `aad`; the key matches the commitment.
 8. After decrypting, before writing: the sections match their digests; the
    archive restores M; its key log is M's witnessed log up to `kel_sn`; its root
    seed derives the key that made `identity_sigs` (at its
