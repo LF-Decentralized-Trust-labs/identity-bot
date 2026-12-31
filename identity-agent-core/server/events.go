@@ -29,7 +29,9 @@ type EventHub struct {
 	register   chan *wsClient
 	unregister chan *wsClient
 	broadcast  chan AgentEvent
-	mu         sync.RWMutex
+	// kept is what add-ons keep open (Host.KeepOpen), asked again with the streams.
+	kept map[*KeptOpen]struct{}
+	mu   sync.RWMutex
 }
 
 func NewEventHub() *EventHub {
@@ -98,7 +100,8 @@ func (h *EventHub) Broadcast(event AgentEvent) {
 }
 
 // AskAgain has every stream's opener checked now, and those that no longer
-// stand closed. It waits for none of them.
+// stand closed, and tells whoever keeps something else open to ask too. It
+// waits for none of them.
 func (h *EventHub) AskAgain() {
 	if h == nil {
 		return
@@ -107,6 +110,9 @@ func (h *EventHub) AskAgain() {
 	defer h.mu.RUnlock()
 	for client := range h.clients {
 		client.askAgain()
+	}
+	for k := range h.kept {
+		k.askAgain()
 	}
 }
 
