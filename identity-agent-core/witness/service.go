@@ -603,6 +603,14 @@ type HeldTip struct {
 	SAID string
 }
 
+// isCommercial is whether a contact is a witness service and not a peer. A
+// registered service provider counts as one whatever the contact record says,
+// because the registry is the declaration and the flag is only a cache of one.
+func (s *Service) isCommercial(c store.ContactRecord, meta *ContactMeta) bool {
+	return meta != nil && meta.IsCommercial || s.IsOfficialService != nil &&
+		(s.IsOfficialService(c.AID) || s.IsOfficialService(c.OobiURL))
+}
+
 // designatedTargets finds, by witness key, where each witness is reached:
 // among this agent's witnesses and the service witnesses it can find.
 func (s *Service) designatedTargets(designated []string) map[string]witnessTarget {
@@ -622,7 +630,7 @@ func (s *Service) designatedTargets(designated []string) map[string]witnessTarge
 			}
 			if meta, _ := s.Store.GetContactMeta(c.AID); meta != nil && meta.WitnessKey != "" {
 				if _, pinned := known[meta.WitnessKey]; !pinned {
-					known[meta.WitnessKey] = witnessTarget{AID: c.AID, URL: c.OobiURL, WitnessKey: meta.WitnessKey}
+					known[meta.WitnessKey] = witnessTarget{AID: c.AID, URL: c.OobiURL, WitnessKey: meta.WitnessKey, Commercial: s.isCommercial(c, meta)}
 				}
 			}
 		}
@@ -1180,7 +1188,8 @@ func (s *Service) GetKelReplica(signerAID string) ([]map[string]interface{}, err
 	return out, nil
 }
 
-// BroadcastEvent implements C1 — POST to all enrolled witnesses.
+// BroadcastEvent implements C1 — POST to the witnesses the key log names at
+// this event, and to nobody else (namedWitnesses).
 //
 // Sends the event as published, with the controller's signature over those
 // bytes. A witness cannot earn its receipt without both, so sending anything
@@ -1200,30 +1209,22 @@ func (s *Service) BroadcastEvent(ctx context.Context, signerAID string, rawEvent
 		return fmt.Errorf("refusing to broadcast an unsigned event for %s: a witness cannot "+
 			"attest to an event it cannot verify", signerAID)
 	}
-	rootAID := signerAID
-	if id, _ := s.Contacts.GetIdentity(); id != nil {
-		rootAID = id.AID
-	}
-	kind := ClassifyAID(signerAID, rootAID)
 	said := eventSAID(event)
 	if said == "" {
 		return fmt.Errorf("refusing to broadcast an event for %s that states no digest", signerAID)
 	}
-	// A key log that cannot be read leaves the list in force unknown. The event
-	// still goes to the witnesses this agent has, and what comes back is kept,
-	// but nothing is counted until the log can be read: a damaged rotation
-	// must not leave the witnesses it cut in force.
+	// A key log that cannot be read leaves the list in force unknown, so the
+	// event is sent to nobody: a witness it never named, or one a damaged
+	// rotation cut, is not told of it. It is begun all the same, and
+	// BringUpToDate sends it once the log can be read.
 	row, lerr := s.witnessing(signerAID, said, rawEvent)
 	if lerr != nil {
-		log.Printf("[witness] the key log of %s cannot be read, so receipts for %s are kept and not counted: %v",
+		log.Printf("[witness] the key log of %s cannot be read, so %s is not sent to anybody yet: %v",
 			signerAID, said, lerr)
 	}
 	// The list a receipt's index is checked against; nil while the log cannot be read.
 	designated := designatedIn(row)
-	witnesses, err := s.witnessesToReach(kind, signerAID, row.Designated)
-	if err != nil {
-		return err
-	}
+	witnesses := s.namedWitnesses(signerAID, row.Designated)
 	seq, _ := eventSeq(event)
 	// Finalized against the identity's own threshold: the receipts it asked
 	// for, not a floor that a smaller witness set can never reach. A log that
@@ -1779,36 +1780,32 @@ func (s *Service) witnessing(aid, eventSAID string, rawEvent []byte) (drivers.Ev
 	return row, nil
 }
 
-// witnessesToReach is every witness an event or record for aid should be sent
-// to: the ones enrolledWitnesses gives (contacts, and the one default endpoint
-// for a root with too few of them) plus every witness the identity's key log
-// already designates and this agent can address. The second set is what keeps an
-// identity founded with several witnesses reaching all of them; enrolledWitnesses
-// alone answers only for what a NEW identity would be given.
-func (s *Service) witnessesToReach(kind AidKind, aid string, designated []string) ([]witnessTarget, error) {
-	out, err := s.enrolledWitnesses(kind, aid)
-	if err != nil || len(designated) == 0 {
-		return out, err
-	}
-	have := map[string]bool{}
-	for _, t := range out {
-		have[t.AID] = true
-		if t.WitnessKey != "" {
-			have[t.WitnessKey] = true
-		}
+// namedWitnesses is every witness an event or record of an existing identity is
+// sent to: the ones its key log names (designated) that this agent has an
+// address for. The provider's list and the owner's contacts say where a named
+// witness is reached, never who is one: a witness the log does not name learns
+// nothing of the identity from here, and whoever looks the identity up asks
+// only the ones it names.
+func (s *Service) namedWitnesses(aid string, designated []string) []witnessTarget {
+	if len(designated) == 0 {
+		return nil
 	}
 	known := s.designatedTargets(designated)
+	out := make([]witnessTarget, 0, len(designated))
 	for _, key := range designated {
 		t, ok := known[key]
-		if !ok || have[key] || have[t.AID] {
+		if !ok {
+			log.Printf("[witness] %s designates %s, which this agent has no address for", aid, key)
 			continue
 		}
-		have[key], have[t.AID] = true, true
 		out = append(out, t)
 	}
-	return out, nil
+	return out
 }
 
+// enrolledWitnesses is the witnesses a NEW identity would be given: the owner's
+// witness contacts, and one from the provider's list where they are too few. An
+// identity that exists has its own (namedWitnesses).
 func (s *Service) enrolledWitnesses(kind AidKind, aid string) ([]witnessTarget, error) {
 	contacts, err := s.Contacts.GetContacts()
 	if err != nil {
@@ -1820,14 +1817,7 @@ func (s *Service) enrolledWitnesses(kind AidKind, aid string) ([]witnessTarget, 
 			continue
 		}
 		meta, _ := s.Store.GetContactMeta(c.AID)
-		// A registered service provider counts as commercial whatever the
-		// contact record says, because the registry is the declaration and the
-		// flag is only a cache of one.
-		commercial := meta != nil && meta.IsCommercial
-		if !commercial && s.IsOfficialService != nil &&
-			(s.IsOfficialService(c.AID) || s.IsOfficialService(c.OobiURL)) {
-			commercial = true
-		}
+		commercial := s.isCommercial(c, meta)
 		if !ContactWitnessAllowedForAID(kind, commercial) {
 			continue
 		}
@@ -2547,21 +2537,11 @@ func strconvAtoi(v string, def int) (int, error) {
 // not a quorum — and refusing to publish because one operator is down would
 // leave the address stale everywhere, which is the failure being prevented.
 func (s *Service) PublishEndpointRecord(ctx context.Context, signerAID string, record map[string]interface{}) error {
-	rootAID := signerAID
-	if id, _ := s.Contacts.GetIdentity(); id != nil {
-		rootAID = id.AID
-	}
-	kind := ClassifyAID(signerAID, rootAID)
-	row, lerr := s.witnessing(signerAID, "", nil)
-	if lerr != nil && !errors.Is(lerr, ErrNoKeyLog) {
-		// Nothing is counted here, so the endpoint record still goes to the
-		// witnesses this agent has; it just cannot add the ones the log names.
-		log.Printf("[witness] the key log of %s cannot be read, so its endpoint record goes to enrolled witnesses only: %v", signerAID, lerr)
-	}
-	witnesses, err := s.witnessesToReach(kind, signerAID, row.Designated)
+	row, err := s.witnessing(signerAID, "", nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("the witnesses of %s are not known, so its address is not published: %w", signerAID, err)
 	}
+	witnesses := s.namedWitnesses(signerAID, row.Designated)
 	if len(witnesses) == 0 {
 		// Worth reporting rather than passing silently: an identity with no
 		// witnesses has nowhere to publish, so a changed address will strand

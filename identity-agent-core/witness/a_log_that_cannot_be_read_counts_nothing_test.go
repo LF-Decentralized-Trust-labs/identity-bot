@@ -76,7 +76,8 @@ func TestAfterACutAllRotationTheCutWitnessesReceiptsDoNotCount(t *testing.T) {
 	}
 }
 
-// A log that cannot be read: the receipt is kept and nothing is counted.
+// A log that cannot be read: the event is sent to nobody, a receipt that comes
+// all the same is kept, and nothing is counted.
 func TestAReceiptIsKeptButNotCountedWhenTheLogCannotBeRead(t *testing.T) {
 	s, kc, rot, said := broadcastFrom(t, unreadable)
 	if err := s.BroadcastEvent(context.Background(), theAID, rot, "0Bsig"); err != nil {
@@ -85,6 +86,15 @@ func TestAReceiptIsKeptButNotCountedWhenTheLogCannotBeRead(t *testing.T) {
 	settled(kc, 1)
 	kc.mu.Lock()
 	kept := len(kc.kept)
+	kc.mu.Unlock()
+	if kept != 0 {
+		t.Fatalf("%d receipts came back for an event that is sent to nobody", kept)
+	}
+	if _, err := s.SubmitToWitness(context.Background(), "http://w.test/witness/event", theAID, rot, "0Bsig"); err != nil {
+		t.Fatal(err)
+	}
+	kc.mu.Lock()
+	kept = len(kc.kept)
 	kc.mu.Unlock()
 	f, _ := s.Store.GetFinalization(said)
 	if kept != 1 {
@@ -130,10 +140,10 @@ func TestSubmittingAfterACutAllRotationRefusesTheCutWitnessesReceipt(t *testing.
 // the next broadcast of the event counts it.
 func TestAReceiptKeptUnreadableIsNotCountedOnceTheLogHasCutItsWitness(t *testing.T) {
 	s, kc, rot, said := broadcastFrom(t, unreadable)
-	if err := s.BroadcastEvent(context.Background(), theAID, rot, "0Bsig"); err != nil {
+	s.begin(said, theAID, 1, 1, rot)
+	if _, err := s.SubmitToWitness(context.Background(), "http://w.test/witness/event", theAID, rot, "0Bsig"); err != nil {
 		t.Fatal(err)
 	}
-	settled(kc, 1)
 	icp := inceptionOf(theAID, []string{kc.kept[0].WitnessAID}, 1)
 	// read now: every witness cut. Set under the lock the readers hold, as a
 	// post that has been receipted may still be settling.

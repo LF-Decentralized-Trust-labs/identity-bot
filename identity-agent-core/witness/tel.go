@@ -392,14 +392,7 @@ func (s *Service) PublishTEL(ctx context.Context, issuerAID string, raws [][]byt
 	if len(raws) == 0 || len(designated) == 0 {
 		return 0, nil
 	}
-	rootAID := issuerAID
-	if id, _ := s.Contacts.GetIdentity(); id != nil {
-		rootAID = id.AID
-	}
-	targets, err := s.witnessesToReach(ClassifyAID(issuerAID, rootAID), issuerAID, designated)
-	if err != nil {
-		return 0, err
-	}
+	targets := s.namedWitnesses(issuerAID, designated)
 	want := map[string]bool{}
 	for _, k := range designated {
 		want[k] = true
