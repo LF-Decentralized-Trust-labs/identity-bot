@@ -899,8 +899,10 @@ func (s *SQLiteStore) removeCredential(said string, statuses ...string) error {
 		if err := mayBeRemoved(*held, by); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM credentials WHERE said = ?`, said)
-		return err
+		if _, err := tx.Exec(`DELETE FROM credentials WHERE said = ?`, said); err != nil {
+			return err
+		}
+		return forgetIssuerAnswer(tx, said)
 	})
 }
 
@@ -1069,6 +1071,6 @@ func (s *FileStore) removeCredential(said string, statuses ...string) error {
 			return err
 		}
 		delete(creds, said)
-		return nil
+		return s.forgetIssuerAnswer(said)
 	})
 }

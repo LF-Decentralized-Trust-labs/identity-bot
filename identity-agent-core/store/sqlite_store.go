@@ -1985,7 +1985,7 @@ func (s *SQLiteStore) AllocateNextRelationshipIndex(namespace string) (int, erro
 // ── Reset ─────────────────────────────────────────────────────────────────────
 
 func (s *SQLiteStore) ResetAll() error {
-	tables := []string{"kel", "identity", "contacts", "pending_requests", "profile", "settings", "endpoint", "contact_kels", "credential_schemas", "presentations", "witness_receipts", "tasks", "guardianships", "service_providers"}
+	tables := []string{"kel", "identity", "contacts", "pending_requests", "profile", "settings", "endpoint", "contact_kels", "credential_schemas", "presentations", "witness_receipts", "tasks", "guardianships", "service_providers", "credential_issuer_answers"}
 	if err := removeEveryCredential(s.db); err != nil {
 		return err
 	}

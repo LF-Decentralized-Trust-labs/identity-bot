@@ -1666,6 +1666,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_duplicity_alerts_open_fork
      END))
     WHERE kind = 'duplicity' AND COALESCE(resolved, 0) = 0;
 `},
+	{
+		Version:     82,
+		Description: "What an issuer's records say of a credential received from somebody, and when they said it",
+		SQL: `
+-- ADR-025 Amendment 1. One row per credential received whose issuer was asked.
+-- answer is the last one the issuer's records gave, empty where they gave none;
+-- unanswered counts the questions since that gave none, and reason is why.
+CREATE TABLE IF NOT EXISTS credential_issuer_answers (
+	credential_said TEXT PRIMARY KEY,
+	answer          TEXT NOT NULL DEFAULT '',
+	answered_at     TEXT NOT NULL DEFAULT '',
+	asked_at        TEXT NOT NULL DEFAULT '',
+	unanswered      INTEGER NOT NULL DEFAULT 0,
+	reason          TEXT NOT NULL DEFAULT '',
+	missing_since   TEXT NOT NULL DEFAULT ''
+);
+`},
 }
 
 // execMigration runs a migration's SQL. A migration that is one ALTER TABLE ... ADD

@@ -31,7 +31,7 @@ var onlyFrom = map[string][]string{
 	"watchedLog":                 {"checkKeyLog"},
 	"issuerLogForVerification":   {"issuerForVerification"},
 	"issuanceLogForVerification": {"issuerForVerification"},
-	"registryLogFromWitnesses":   {"issuanceLogForVerification"},
+	"registryLogFromWitnesses":   {"issuanceLogForVerification", "lookAtTheIssuersRecords"}, // both start from a checked log and check what is added
 	"type checkedKeyLog":         {"checkKeyLog"},
 }
 

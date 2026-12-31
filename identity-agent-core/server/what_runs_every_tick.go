@@ -9,7 +9,8 @@ import (
 
 // What the Identity Agent does on every tick, until it stops: anchor its record
 // where it anchors one, adopt what the device that holds the key has signed,
-// ask again for withdrawals still waiting, check again that the key log kept
+// ask again for withdrawals still waiting, ask issuers about credentials received
+// from them, check again that the key log kept
 // here is level with its witnesses, write into it any machine's removal that
 // could not be written when it was made, keep its witnesses up to date.
 // Every Identity Agent runs this loop, whatever add-ons it includes.
@@ -44,6 +45,7 @@ func (s *CoreServer) tick() {
 		log.Printf("[grants] %v", err)
 	}
 	s.askAgainForWithdrawals()
+	s.askTheIssuers()
 	// After what the device signed, so that a removal it signed is taken up
 	// the ordinary way first.
 	s.keepTheLogLevel()
