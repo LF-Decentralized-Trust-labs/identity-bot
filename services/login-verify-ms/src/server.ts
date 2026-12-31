@@ -63,6 +63,7 @@ app.post("/verify", async (req, res) => {
     // went missing must hear about it.
     const challengeExpiry =
       req.body?.challenge_expiry !== undefined ? req.body.challenge_expiry : req.body?.challengeExpiry;
+    const requestedScore = req.body?.requested_score ?? req.body?.requestedScore ?? req.body?.requestScore;
     const maxSkewSeconds = req.body?.max_skew_seconds ?? req.body?.maxSkewSeconds;
     const referenceNow =
       req.body?.reference_now_rfc3339 ?? req.body?.referenceNowRfc3339;
@@ -98,6 +99,7 @@ app.post("/verify", async (req, res) => {
       expectedBrowserKey,
       expectedFrontEnd,
       challengeExpiry,
+      requestedScore,
       maxSkewSeconds,
       resolveKey,
     };

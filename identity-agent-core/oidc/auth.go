@@ -25,7 +25,6 @@ type AuthRequest struct {
 	PresentationDefJSON  string
 	RequestedDisclosures []string
 	RequestedCredentials []login.RequestedCredential
-	RequestScore         *login.RequestedScore
 }
 
 // ParseAuthRequest reads standard OIDC authorization query parameters.
@@ -48,13 +47,11 @@ func ParseAuthRequest(r *http.Request) (*AuthRequest, error) {
 		scope = "openid profile email"
 	}
 	claimsParam := q.Get("claims")
-	// The identity level is asked for by its claims too. They are no disclosures,
-	// which are answered "granted".
-	asksLevel := q.Get("request_score") == "true" || contains(scope, "identity_level")
+	// Asking for the holder's identity level is no error, and gets no answer:
+	// nothing measures one yet. Its claims are no
+	// disclosures, which would be answered "granted".
 	requestedClaims := slices.DeleteFunc(ParseClaimsParameter(claimsParam), func(claim string) bool {
-		level := claim == ClaimIdentityLevel || claim == ClaimIdentityLevelScore || claim == ClaimIdentityLevelIssuer
-		asksLevel = asksLevel || level
-		return level
+		return claim == ClaimIdentityLevel || claim == ClaimIdentityLevelScore || claim == ClaimIdentityLevelIssuer
 	})
 	disclosures := ExpandScopes(scope, requestedClaims)
 
@@ -77,12 +74,6 @@ func ParseAuthRequest(r *http.Request) (*AuthRequest, error) {
 	if req.ResponseMode == "" {
 		req.ResponseMode = "fragment"
 	}
-	// A relying party asks for the holder's identity level by scope or by claim.
-	// Either names what is being asked for, not who issues it. An essential claim
-	// that is missing is no error in OpenID Connect, so none is required.
-	if asksLevel {
-		req.RequestScore = &login.RequestedScore{MinBand: "green", Required: false}
-	}
 	return req, nil
 }
 
@@ -99,7 +90,6 @@ func (a *AuthRequest) ToChallengeBundle(siteOOBI, audience, callbackURL, session
 		Expiry:               "",
 		RequestedDisclosures: a.RequestedDisclosures,
 		RequestedCredentials: a.RequestedCredentials,
-		RequestedScore:       a.RequestScore,
 		CallbackURL:          callbackURL,
 		SessionToken:         sessionToken,
 	}

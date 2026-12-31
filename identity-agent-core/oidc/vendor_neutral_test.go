@@ -1,12 +1,15 @@
 package oidc
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"identity-agent-core/login"
 )
@@ -29,101 +32,78 @@ func assertionWithLevel() *login.Assertion {
 	}
 }
 
-// The protocol names what is being asserted, not who asserts it. A relying
-// party integrating against these claims must not have to code against one
-// provider's brand.
-func TestEmittedClaimsCarryNoVendorName(t *testing.T) {
-	level := identityLevelFromAssertion(assertionWithLevel())
-	if level.Level != "green" || level.Score != 75 {
-		t.Fatalf("level not read from the attestation: %+v", level)
+// Nothing measures a level yet, so no token says
+// one, whatever the assertion it wraps carries, and discovery offers none.
+func TestNoTokenSaysALevel(t *testing.T) {
+	a := assertionWithLevel()
+	idToken, err := BuildIDToken("https://agent.example", a, make([]byte, 32), time.Minute)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if level.Issuer != "example-level-provider" {
-		t.Errorf("issuer must survive to the token: %q", level.Issuer)
+	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(idToken, ".")[1])
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, claim := range []string{ClaimIdentityLevel, ClaimIdentityLevelScore, ClaimIdentityLevelIssuer} {
-		if strings.Contains(strings.ToLower(claim), "grape") {
-			t.Errorf("claim %q names a vendor", claim)
+	said := map[string]string{"the ID token": string(payload)}
+	for _, format := range []string{VPFormatACDC, VPFormatSDJWT} {
+		vp, err := BuildVPToken(format, a, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, isText := vp.Token.(string)
+		if isText {
+			body, err := base64.RawURLEncoding.DecodeString(strings.Split(strings.Split(text, "~")[0], ".")[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			text = string(body)
+		} else {
+			b, err := json.Marshal(vp.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text = string(b)
+		}
+		said["the "+format+" token"] = text
+	}
+	doc, err := json.Marshal(BuildDiscovery("https://agent.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said["discovery"] = string(doc)
+	for what, text := range said {
+		if !strings.HasPrefix(text, "{") || strings.Contains(text, "identity_level") {
+			t.Errorf("%s: %s", what, text)
 		}
 	}
 }
 
-// A level with no issuer is still emitted, but the relying party can see that
-// nobody vouched for it — which is the distinction that makes the level mean
-// anything.
-func TestLevelWithoutIssuerIsStillReadable(t *testing.T) {
-	a := assertionWithLevel()
-	delete(a.CustomData["score_attestation"].(map[string]interface{}), "issuer")
-	level := identityLevelFromAssertion(a)
-	if level.Level != "green" {
-		t.Errorf("level lost when the issuer is absent: %+v", level)
+// A relying party that asks for the level, by its claims, by scope or by the
+// parameter, is served without one. The claims are never answered as
+// disclosures, which would put the word "granted" where a level is looked for.
+func TestALevelAskedForIsNeitherGrantedNorAsked(t *testing.T) {
+	ask := url.Values{"client_id": {"EClient"}, "redirect_uri": {"https://rp.example/cb"}, "nonce": {"n"}}
+	with := func(key, value string) url.Values {
+		q := maps.Clone(ask)
+		q[key] = []string{value}
+		return q
 	}
-	if level.Issuer != "" {
-		t.Errorf("issuer invented from nowhere: %q", level.Issuer)
-	}
-}
-
-func TestNoLevelAttestationYieldsNothing(t *testing.T) {
-	if got := identityLevelFromAssertion(&login.Assertion{I: "EHOLDER"}); got.Level != "" {
-		t.Errorf("a level appeared with no attestation: %+v", got)
-	}
-	if got := identityLevelFromAssertion(nil); got.Level != "" {
-		t.Errorf("a level appeared from a nil assertion: %+v", got)
-	}
-}
-
-// The discovery document advertises what an RP can actually ask for.
-func TestDiscoveryAdvertisesTheNeutralClaims(t *testing.T) {
-	doc := BuildDiscovery("https://agent.example")
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("marshal discovery: %v", err)
-	}
-	raw := strings.ToLower(string(encoded))
-	if strings.Contains(raw, "grape") {
-		t.Error("the discovery document still advertises a vendor-named claim")
-	}
-	if !strings.Contains(raw, "identity_level") {
-		t.Error("the discovery document does not advertise the identity level claim")
-	}
-}
-
-// A token claims a level only when one was measured: the statement that none
-// was stays in the assertion the ID token wraps, and becomes neither a red
-// level nor a score of zero in any token.
-func TestNoTokenClaimsALevelNobodyMeasured(t *testing.T) {
-	a := assertionWithLevel()
-	a.CustomData["score_attestation"] = map[string]interface{}{"band": "red", "method": login.MethodNotMeasured}
-	if got := identityLevelFromAssertion(a); got != (identityLevel{}) {
-		t.Errorf("a level nobody measured was read: %+v", got)
-	}
-	vp, err := BuildVPToken(VPFormatACDC, a, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if said, there := vp.Token.(map[string]interface{})["identity_level"]; there {
-		t.Errorf("the token claims the level %v", said)
-	}
-}
-
-// A relying party that names the level's claims asks for the level, as one that
-// uses the scope does. The claims are never answered as disclosures, which would
-// put the word "granted" where the token names a level.
-func TestALevelAskedForByItsClaimsIsNotGranted(t *testing.T) {
+	requests := []url.Values{with("request_score", "true"), with("scope", "openid profile email identity_level")}
 	for _, claim := range []string{ClaimIdentityLevel, ClaimIdentityLevelScore, ClaimIdentityLevelIssuer} {
 		for _, how := range []string{`null`, `{"essential":true}`} {
-			q := url.Values{"client_id": {"EClient"}, "redirect_uri": {"https://rp.example/cb"}, "nonce": {"n"},
-				"claims": {`{"id_token":{"` + claim + `":` + how + `,"email":null}}`}}
-			auth, err := ParseAuthRequest(httptest.NewRequest("GET", "/oidc/authorize?"+q.Encode(), nil))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(auth.RequestedDisclosures, []string{"display_name", "email"}) {
-				t.Errorf("%s %s: the disclosures are %q", claim, how, auth.RequestedDisclosures)
-			}
-			if auth.RequestScore == nil || auth.RequestScore.Required {
-				t.Errorf("%s %s: the score asked for is %+v", claim, how, auth.RequestScore)
-			}
+			requests = append(requests, with("claims", `{"id_token":{"`+claim+`":`+how+`,"email":null}}`))
+		}
+	}
+	for _, q := range requests {
+		auth, err := ParseAuthRequest(httptest.NewRequest("GET", "/oidc/authorize?"+q.Encode(), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(auth.RequestedDisclosures, []string{"display_name", "email"}) {
+			t.Errorf("%v: the disclosures are %q", q, auth.RequestedDisclosures)
+		}
+		if asked := auth.ToChallengeBundle("o", "a", "c", "s").RequestedScore; asked != nil {
+			t.Errorf("%v: the person is asked for a score: %+v", q, asked)
 		}
 	}
 }

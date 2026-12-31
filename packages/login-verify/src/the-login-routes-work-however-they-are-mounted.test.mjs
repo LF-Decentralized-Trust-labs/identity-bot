@@ -91,7 +91,7 @@ for (const [where, mount] of Object.entries(mounts)) {
     const asked = {
       requestDisclosures: ["email"],
       requestCredentials: [{ schema_said: "EX", required: true }],
-      requestScore: { min_score: 50, required: true },
+      requestScore: { min_score: 50 },
     };
     const started = await fetch(`${base}/auth/ia/session`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(asked),
@@ -107,8 +107,7 @@ for (const [where, mount] of Object.entries(mounts)) {
       `${layout}: the requested score was ${JSON.stringify(challenge.requested_score)}`);
     check(challenge.callback_url === `${base}/auth/ia/callback`, `${layout}: the callback was ${challenge.callback_url}`);
 
-    const a = await signed({ audience: challenge.audience, nonce: challenge.nonce,
-      custom_data: { score_attestation: { band: "amber", score: 60 } } }); // it meets the score asked for
+    const a = await signed({ audience: challenge.audience, nonce: challenge.nonce });
     const text = JSON.stringify(a);
     const post = (body) => fetch(`${base}/auth/ia/callback?session=${session_token}`, {
       method: "POST", headers: { "content-type": "application/json" }, body,

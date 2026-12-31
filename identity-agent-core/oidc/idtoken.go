@@ -16,9 +16,8 @@ const (
 	ClaimSeam8AssertionDigest = ClaimNamespace + "/seam8_assertion_digest"
 
 	// Identity level, stated in the protocol's own vocabulary rather than any
-	// one provider's. A relying party reads the level and the issuer that
-	// asserted it; whether that issuer expresses itself as a band, a numeric
-	// score or a badge is the issuer's business, not the protocol's.
+	// one provider's. Known so that a request for them is not answered as one
+	// for a disclosure; no token carries them yet.
 	ClaimIdentityLevel       = ClaimNamespace + "/identity_level"
 	ClaimIdentityLevelScore  = ClaimNamespace + "/identity_level_score"
 	ClaimIdentityLevelIssuer = ClaimNamespace + "/identity_level_issuer"
@@ -54,15 +53,6 @@ func BuildIDToken(host string, assertion *login.Assertion, seed []byte, ttl time
 	}
 	for k, v := range ClaimsFromDisclosures(assertion.Disclosures) {
 		claims[k] = v
-	}
-	if level := identityLevelFromAssertion(assertion); level.Level != "" {
-		claims[ClaimIdentityLevel] = level.Level
-		if level.Score > 0 {
-			claims[ClaimIdentityLevelScore] = level.Score
-		}
-		if level.Issuer != "" {
-			claims[ClaimIdentityLevelIssuer] = level.Issuer
-		}
 	}
 
 	return signJWT(claims, seed, kid)

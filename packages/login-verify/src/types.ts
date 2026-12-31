@@ -152,7 +152,7 @@ export interface VerifyAssertionOptions {
    *  The assertion must repeat exactly it. */
   expectedFrontEnd?: string;
   /** The score the challenge asked for (`requested_score`); omit when it asked
-   *  for none. With `required: true` the assertion must meet it. */
+   *  for none. With `required: true` every sign-in is refused for now. */
   requestedScore?: RequestedScore;
   /** When the challenge ends: its `expiry`, as it came. An answer more than
    *  30 seconds after it is refused. Pass it for a challenge your Identity Agent made, whose nonce does
@@ -168,7 +168,6 @@ export interface VerifyAssertionResult {
   disclosures?: Record<string, string>;
   presentedAcdcs?: unknown[];
   customData?: Record<string, unknown>;
-  score?: number;       // convenience field from customData.ofa_score if present
   nonce?: string;
   audience?: string;
   dt?: string;

@@ -85,8 +85,6 @@ export interface PageSessionRead {
   siteAid?: string;
   browserKey?: string;
   frontEnd?: string;
-  /** The site's back end required a score and this sign-in met it. */
-  scoreMet?: boolean;
   reason?: string;
   /** Why the last answer was refused while the sign-in is still open, so the person can fix it and try again. */
   lastRefusal?: string;
@@ -115,7 +113,6 @@ export async function readPageSession(opts: {
     siteAid: d.site_aid as string | undefined,
     browserKey: d.browser_key as string | undefined,
     frontEnd: d.front_end as string | undefined,
-    scoreMet: d.score_met === true ? true : undefined,
     reason: d.reason as string | undefined,
     lastRefusal: d.last_refusal as string | undefined,
     identityWithheld: d.identity_withheld === true ? true : undefined,

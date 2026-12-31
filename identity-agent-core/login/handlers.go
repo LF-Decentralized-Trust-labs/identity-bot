@@ -558,13 +558,8 @@ func (e *callbackRefusedError) Error() string { return e.msg }
 
 func (e *callbackRefusedError) definite() bool { return e.status >= 400 && e.status < 500 }
 
-// ScoreAttestation returns the identity-level custom_data for an assertion
-// (exported for the OIDC adapter). No provider is asked for a level yet, so it
-// says that none was measured.
-func (h *Handler) ScoreAttestation(rel *SiteRelationship) (map[string]interface{}, error) {
-	return h.scoreAttestation(rel)
-}
-
+// scoreAttestation returns the identity-level custom_data for an assertion. No
+// provider is asked for a level yet, so it says that none was measured.
 func (h *Handler) scoreAttestation(rel *SiteRelationship) (map[string]interface{}, error) {
 	if err := h.checkTrustGate(); err != nil {
 		return nil, err

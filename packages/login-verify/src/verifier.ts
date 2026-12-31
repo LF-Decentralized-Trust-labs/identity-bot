@@ -10,7 +10,7 @@ import {
   rfc3339Utc,
   signCanonical,
 } from "./canonical.js";
-import { CHALLENGE_ENDED, EXPIRY_SKEW_MS, challengeEnd, challengeNonce } from "./challenge-nonce.js";
+import { challengeNonce } from "./challenge-nonce.js";
 import type { KeyResolver } from "./resolver.js";
 import { consumedKey, inMemoryConsumedNonces, verifyLoginAssertion, type ConsumedNonces } from "./standalone-verify.js";
 import { InMemorySessionStore } from "./session-store.js";
@@ -21,7 +21,6 @@ import type {
   CreateChallengeOptions,
   LoginAssertion,
   LoginChallenge,
-  RequestedScore,
   SessionState,
   SiteIdentity,
   VerifyAssertionOptions,
@@ -54,14 +53,6 @@ export class IdentityAgentVerifier {
   private devRelayBaseUrl?: string;
   private resolveKey?: KeyResolver;
   private consumed: ConsumedNonces;
-  /** Every challenge made here that can still be answered, by its nonce, with the score
-   *  it requires, so `verifyAssertion` holds an answer to it whatever its caller
-   *  names. */
-  private live = new Map<string, { requires?: RequestedScore; until: number }>();
-  /** The latest end of a challenge forgotten here. One that ended by then stays
-   *  ended when the clock is put back, since what it required is gone. */
-  private forgottenUntil = 0;
-  private sweptAt = 0;
 
   constructor(config: VerifierConfig) {
     this.site = config.siteIdentity;
@@ -83,11 +74,13 @@ export class IdentityAgentVerifier {
     qr_url: string;
     expires_at: string;
   }> {
+    // Said to whoever sets the requirement, before anybody is asked to sign in.
+    const refusal = requiredScoreRefusal(opts.requestScore);
+    if (refusal) throw new Error(refusal);
     const sessionToken = opts.sessionToken ?? randomToken(16);
     const dt = rfc3339Utc(0);
     const expiresAt = rfc3339Utc(this.challengeTtl);
-    const endsAt = Date.parse(expiresAt);
-    const nonce = challengeNonce(endsAt);
+    const nonce = challengeNonce(Date.parse(expiresAt));
 
     const challenge: LoginChallenge = {
       v: "ASK1",
@@ -117,11 +110,6 @@ export class IdentityAgentVerifier {
 
     const body = canonicalChallengeBody(challenge);
     challenge.sig = await signCanonical(body, this.site.privateKey);
-    this.forgetEnded();
-    this.live.set(nonce, {
-      requires: challenge.requested_score?.required ? challenge.requested_score : undefined,
-      until: endsAt,
-    });
 
     // Copy-link / manual-entry fallback keeps the full OOBI form. The QR itself
     // is the minimal bundle pointer on the RP origin (== audience).
@@ -145,18 +133,6 @@ export class IdentityAgentVerifier {
     };
   }
 
-  /** Looks at all of them, when another challenge is made, at most once a second. */
-  private forgetEnded(): void {
-    const now = Date.now();
-    if (Math.abs(now - this.sweptAt) < 1000) return;
-    this.sweptAt = now;
-    for (const [nonce, { until }] of this.live) {
-      if (until + EXPIRY_SKEW_MS >= now) continue;
-      this.live.delete(nonce);
-      this.forgottenUntil = Math.max(this.forgottenUntil, until);
-    }
-  }
-
   getSessionState(token: string): { state: string; appSessionToken?: string } | null {
     const rec = this.store.get(token);
     if (!rec) return null;
@@ -170,14 +146,6 @@ export class IdentityAgentVerifier {
     assertion: LoginAssertion,
     opts: VerifyAssertionOptions,
   ): Promise<VerifyAssertionResult> {
-    // The answer is held to what its own challenge required and to what the
-    // caller names: the caller's request decides where the answer fails it.
-    const made = this.live.get(opts.expectedNonce);
-    if (!made && (challengeEnd(opts.expectedNonce) ?? Infinity) <= this.forgottenUntil) {
-      return { valid: false, reason: CHALLENGE_ENDED };
-    }
-    const own = made?.requires;
-    const failsTheCallers = requiredScoreRefusal(opts.requestedScore, assertion?.custom_data) !== undefined;
     // Only what this method promises to take: anything else on the caller's
     // object (a key of its own, a clock, a flag to skip the time check) is
     // not passed on to the verifier.
@@ -187,7 +155,7 @@ export class IdentityAgentVerifier {
       expectedSiteAid: opts.expectedSiteAid,
       expectedBrowserKey: opts.expectedBrowserKey,
       expectedFrontEnd: opts.expectedFrontEnd,
-      requestedScore: own && !failsTheCallers ? own : opts.requestedScore,
+      requestedScore: opts.requestedScore,
       challengeExpiry: opts.challengeExpiry,
       maxSkewSeconds: opts.maxSkewSeconds,
       resolveKey: this.resolveKey,
