@@ -5093,7 +5093,11 @@ func (s *CoreServer) handleGetAlerts(w http.ResponseWriter, r *http.Request) {
 	// "count" keeps its old meaning — the contacts count, not a total. No client
 	// reads it (each computes its own sum), but one constructs AlertsResponse
 	// with it as a required argument, so removing it breaks a build for nothing.
-	notifications := s.unreadNotifications()
+	notifications, err := s.unreadNotifications()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read alerts", err.Error())
+		return
+	}
 
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
 		"alerts":              s.viewsOfContacts(contacts),

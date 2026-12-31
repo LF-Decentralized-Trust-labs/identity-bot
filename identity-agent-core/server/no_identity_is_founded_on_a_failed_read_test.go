@@ -65,7 +65,7 @@ func TestAnOwnerThatCannotBeReadIsNotNone(t *testing.T) {
 // What waits for the owner is all of it or an error, never a list without what could
 // not be read.
 func TestAlertsThatCannotBeReadAreAnError(t *testing.T) {
-	for _, table := range []string{"contacts", "pending_requests", "credentials"} {
+	for _, table := range []string{"contacts", "pending_requests", "credentials", "notifications"} {
 		s := recordWorld(t)
 		alerts := func() int {
 			rec := httptest.NewRecorder()

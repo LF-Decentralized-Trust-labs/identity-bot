@@ -157,14 +157,12 @@ func (s *CoreServer) handleSetNotificationStatus(w http.ResponseWriter, r *http.
 
 // unreadNotifications is what /api/alerts adds to its response.
 //
-// Errors become an empty list rather than a failure, matching how that handler
-// already treats its other two queries: an alert view that returns nothing at
-// all because one of four sources is unavailable is worse than one missing a
-// section.
-func (s *CoreServer) unreadNotifications() []store.Notification {
+// An error is passed on, as that handler does for its other three queries: a view
+// with a section missing looks like one with nothing waiting there.
+func (s *CoreServer) unreadNotifications() ([]store.Notification, error) {
 	list, err := s.DataStore.GetNotifications(store.NotificationUnread, 0)
-	if err != nil || list == nil {
-		return []store.Notification{}
+	if list == nil {
+		list = []store.Notification{}
 	}
-	return list
+	return list, err
 }
