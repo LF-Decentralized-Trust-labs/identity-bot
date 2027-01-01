@@ -161,8 +161,9 @@ func (h hostWrapper) SealBackupOpenReply(appAID string, maxEpoch uint32, fileID 
 func (h hostWrapper) IsOwnBackupSealKey(pub []byte, epochs map[string]uint32) bool {
 	return h.s.isOwnBackupSealKey(pub, epochs)
 }
-func (h hostWrapper) KeyCanSign() error    { return h.s.keyCanSign() }
-func (h hostWrapper) KeyIsElsewhere() bool { return h.s.keyIsElsewhere() }
+func (h hostWrapper) KeepOpen(r *http.Request) (*KeptOpen, error) { return h.s.keepOpen(r) }
+func (h hostWrapper) KeyCanSign() error                           { return h.s.keyCanSign() }
+func (h hostWrapper) KeyIsElsewhere() bool                        { return h.s.keyIsElsewhere() }
 func (h hostWrapper) MessagingKeysOf(aid string) (*didcomm.DID, error) {
 	return h.s.messagingKeysOf(aid)
 }

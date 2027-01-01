@@ -51,9 +51,19 @@ func (s *CoreServer) ownersOfOwnIdentity(aid string) ([]string, error) {
 	if s.KeriDriver == nil {
 		return nil, fmt.Errorf("no KERI driver to read the log with")
 	}
+	if owners, ok := s.ownersRead.at(s.KeriDriver, aid); ok {
+		return owners, nil
+	}
+	before, checked := checkedTipOf(s.KeriDriver, aid)
 	kel, err := s.KeriDriver.GetKel(aid)
 	if err != nil {
 		return nil, err
 	}
-	return ownersFromKEL(kel.KEL)
+	owners, err := ownersFromKEL(kel.KEL)
+	if err == nil && checked {
+		if after, ok := checkedTipOf(s.KeriDriver, aid); ok && after == before {
+			s.ownersRead.keep(before, kel, owners)
+		}
+	}
+	return owners, err
 }

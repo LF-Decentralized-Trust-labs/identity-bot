@@ -40,6 +40,11 @@ func (s *CoreServer) whoOpens(r *http.Request) (whoOpenedAStream, error) {
 	if r.ContentLength != 0 {
 		return whoOpenedAStream{}, fmt.Errorf("an event stream is asked for without a body")
 	}
+	return s.whoWasLetIn(r)
+}
+
+// whoWasLetIn is whoOpens without what holds for an event stream alone.
+func (s *CoreServer) whoWasLetIn(r *http.Request) (whoOpenedAStream, error) {
 	if g, ok := TheControllerThatAsked(r); ok {
 		owners, err := s.whoOwnsThisIdentity()
 		if err != nil {
@@ -55,7 +60,7 @@ func (s *CoreServer) whoOpens(r *http.Request) (whoOpenedAStream, error) {
 	}
 	// A sealed request, or one run on the owner's consent, is answered whole
 	// and has no connection to stream over.
-	return whoOpenedAStream{}, fmt.Errorf("an event stream is opened by the owner, or by a machine the owner authorised")
+	return whoOpenedAStream{}, fmt.Errorf("a connection that stays open is opened by the owner, or by a machine the owner authorised")
 }
 
 // mayStillListen says why a stream's opener no longer stands, or nil. What
