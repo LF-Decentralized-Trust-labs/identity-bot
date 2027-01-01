@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"identity-agent-core/store"
@@ -175,5 +176,32 @@ func TestBuildContinuityProofV3(t *testing.T) {
 	}
 	if decoded["authorization_event_said"] != "Eauth" {
 		t.Fatalf("json %+v", decoded)
+	}
+}
+
+// A credential received may be made out to the identity a person has with the
+// contact who issued it. That issuer is told too; one the person issued to
+// somebody else brings nobody in.
+func TestTheIssuerOfACredentialForAnotherOfOnesIdentitiesIsTold(t *testing.T) {
+	root := "EoldRootAID0123456789ABCDEFGHIJKLMN"
+	st := &memNotifyStore{
+		identity: &store.IdentityState{AID: root},
+		credentials: []store.CredentialRecord{
+			{HolderAID: "EwithTheContact", IssuerAID: "Ewaiting", Status: store.CredentialPendingInbound},
+			{HolderAID: "EwithTheContact", IssuerAID: "Eaccepted", Status: store.CredentialReceived},
+			{HolderAID: "EwithTheContact", IssuerAID: "Eunchecked", Status: store.CredentialUnchecked},
+			{HolderAID: "Eemployee", IssuerAID: root, Status: "issued"},
+		},
+	}
+	set, err := BuildNotifySet(st, root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	for _, p := range set.Issuers {
+		told = append(told, p.AID)
+	}
+	if strings.Join(told, " ") != "Ewaiting Eaccepted Eunchecked" {
+		t.Fatalf("told: %v", told)
 	}
 }

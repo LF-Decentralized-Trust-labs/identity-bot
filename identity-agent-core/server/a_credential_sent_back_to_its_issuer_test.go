@@ -84,8 +84,9 @@ func TestACredentialSentBackToItsIssuerStaysWithdrawn(t *testing.T) {
 				}
 			} else {
 				body, _ := json.Marshal(credentialDelivery{SAID: issued.Said, SchemaSAID: schema, AcdcJSON: string(acdc)})
-				// Its holder is not its issuer, so it is not taken in.
-				if err := (credentialIssuance{}).Perform(s, InboundMessage{FromAID: holder, Body: body}); err == nil {
+				// Its holder is not its issuer, so it is not taken in, even at an
+				// identity it is made out to.
+				if err := (credentialIssuance{}).Perform(s, InboundMessage{ToAID: holder, FromAID: holder, Body: body}); err == nil {
 					t.Errorf("gone %v: sent by its holder it was taken in", gone)
 				}
 			}

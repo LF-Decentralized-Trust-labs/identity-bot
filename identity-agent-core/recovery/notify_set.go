@@ -49,8 +49,9 @@ type NotifySetSource interface {
 	GetCredentials() ([]store.CredentialRecord, error)
 }
 
-// BuildNotifySet collects witnesses (contacts), watcher URLs, and issuers whose
-// credentials name the root AID as holder.
+// BuildNotifySet collects witnesses (contacts), watcher URLs, and the
+// issuers of the credentials held: those made out to the root AID, and those
+// received, which may be made out to an identity the person has with a contact.
 func BuildNotifySet(src NotifySetSource, rootAID string, watcherHints []string) (*NotifySet, error) {
 	if src == nil {
 		return nil, fmt.Errorf("notify set source is required")
@@ -97,7 +98,7 @@ func BuildNotifySet(src NotifySetSource, rootAID string, watcherHints []string) 
 	}
 	seenIssuers := map[string]struct{}{}
 	for _, cred := range creds {
-		if cred.HolderAID != rootAID || cred.IssuerAID == "" {
+		if cred.IssuerAID == "" || cred.HolderAID != rootAID && !store.ReceivedCredential(cred.Status) {
 			continue
 		}
 		if _, ok := seenIssuers[cred.IssuerAID]; ok {

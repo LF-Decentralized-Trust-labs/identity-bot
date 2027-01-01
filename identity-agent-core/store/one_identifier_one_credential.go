@@ -111,16 +111,16 @@ const (
 
 const credentialRevoked = "revoked"
 
-// receivedCredential reports whether a status is one only a received
+// ReceivedCredential reports whether a status is one only a received
 // credential has.
-func receivedCredential(status string) bool {
+func ReceivedCredential(status string) bool {
 	return status == CredentialPendingInbound || status == CredentialReceived || status == CredentialUnchecked
 }
 
 // CredentialIsKnown reports whether a record says that its identifier is a
 // credential: one issued here does, and one received where its contents do.
 func CredentialIsKnown(rec CredentialRecord) bool {
-	if !receivedCredential(rec.Status) {
+	if !ReceivedCredential(rec.Status) {
 		return true
 	}
 	_, _, err := genuineCredential(rec)
@@ -157,7 +157,7 @@ type issuersLog struct {
 // where it is anchored, or its issuer is kept here. A record that says it was
 // received is one only where the issuer's key log anchors it too.
 func (i issuance) issuedHere(held CredentialRecord) bool {
-	return held.IxnSAID != "" || i.keptHere && (i.inItsLog || !receivedCredential(held.Status))
+	return held.IxnSAID != "" || i.keptHere && (i.inItsLog || !ReceivedCredential(held.Status))
 }
 
 // receivedAndMarkedRevoked is whether held is a credential somebody else issued,
@@ -263,7 +263,8 @@ type checkedCredential struct {
 
 // checkBeforeKeeping checks a record by itself, without looking at what is
 // held. One with a status only a received credential has is refused unless it is
-// genuine, and its schema is the one its contents name.
+// genuine, and its schema and its holder are the ones its contents name. The
+// holder stays as given where they name none.
 //
 // A document that is not an ACDC (a W3C credential) carries no digest to check.
 // It is taken only as accepted, which is the owner handing it in, under the
@@ -273,12 +274,19 @@ func checkBeforeKeeping(rec CredentialRecord) (checkedCredential, error) {
 		rec.Format = "acdc"
 	}
 	cred, contents, err := genuineCredential(rec)
-	if receivedCredential(rec.Status) {
+	if ReceivedCredential(rec.Status) {
 		if err != nil && !(rec.Status == CredentialReceived && isADocumentUnderItsIdentifier(rec)) {
 			return checkedCredential{}, err
 		}
 		if err == nil {
+			holder, err := HolderNamedBy(contents)
+			if err != nil {
+				return checkedCredential{}, err
+			}
 			rec.SchemaSAID, rec.AcdcJson = cred.SchemaSAID, contents
+			if holder != "" {
+				rec.HolderAID = holder
+			}
 		}
 	}
 	return checkedCredential{rec, err == nil}, nil
@@ -297,6 +305,29 @@ func checkRestored(rec CredentialRecord) (checkedCredential, error) {
 		return checkedCredential{rec, false}, nil
 	}
 	return checked, err
+}
+
+// HolderNamedBy is the identifier a credential's contents make it out to, empty
+// where they name none. Contents that do not digest to the identifier they state
+// are ErrNotItsIdentifier, and so are contents whose holder is not written as an
+// identifier, since that is not the same as none.
+func HolderNamedBy(acdcJSON string) (string, error) {
+	raw, err := credentialBytes(acdcJSON)
+	if err != nil {
+		return "", fmt.Errorf("%w: they cannot be read", ErrNotItsIdentifier)
+	}
+	cred, err := keri.VerifyCredential(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrNotItsIdentifier, err)
+	}
+	if cred.Recipient == "" {
+		says, _ := byExactName(raw)
+		attributes, _ := byExactName(says["a"])
+		if holder, named := attributes["i"]; named && string(holder) != `""` {
+			return "", fmt.Errorf("%w: they name a holder that is not an identifier", ErrNotItsIdentifier)
+		}
+	}
+	return cred.Recipient, nil
 }
 
 // genuineCredential is the credential a record holds, where its contents digest
@@ -375,7 +406,7 @@ func credentialToKeep(held *CredentialRecord, rec checkedCredential, by issuance
 		// Only one content digests to an identifier, and it names the issuer. rec
 		// has it, so what is held is not the credential this identifier names.
 		switch {
-		case receivedCredential(held.Status):
+		case ReceivedCredential(held.Status):
 			return rec.CredentialRecord, true, nil
 		case !sameIssuer && withdrawnCredential(held.Status):
 			return *held, false, ErrAnotherCredentialHeld
@@ -387,7 +418,7 @@ func credentialToKeep(held *CredentialRecord, rec checkedCredential, by issuance
 		right.AcdcJson = rec.AcdcJson
 		held, corrected = &right, true
 	}
-	if receivedCredential(rec.Status) {
+	if ReceivedCredential(rec.Status) {
 		// The owner taking in by hand what waits to be accepted accepts it.
 		if held.Status == CredentialPendingInbound && rec.Status == CredentialReceived {
 			keep = *held
@@ -396,7 +427,7 @@ func credentialToKeep(held *CredentialRecord, rec checkedCredential, by issuance
 		}
 		return *held, corrected, nil
 	}
-	if receivedCredential(held.Status) {
+	if ReceivedCredential(held.Status) {
 		// The issuer's own record of a credential that had come in from
 		// outside first. Of one issued elsewhere there is none.
 		if !by.issuedHere(rec.CredentialRecord) {
@@ -426,7 +457,7 @@ func credentialToKeep(held *CredentialRecord, rec checkedCredential, by issuance
 // be read, is written only as withdrawn. takenIn is whether it is given now, and
 // not brought back from a backup that held it.
 func recordToWrite(held *CredentialRecord, rec checkedCredential, by issuance, takenIn bool) (keep CredentialRecord, write bool, err error) {
-	if takenIn && held != nil && receivedCredential(rec.Status) && held.IssuerAID == rec.IssuerAID && by.receivedAndMarkedRevoked(*held) {
+	if takenIn && held != nil && ReceivedCredential(rec.Status) && held.IssuerAID == rec.IssuerAID && by.receivedAndMarkedRevoked(*held) {
 		held = nil
 	}
 	keep, write, err = credentialToKeep(held, rec, by)
@@ -446,7 +477,7 @@ func recordToWrite(held *CredentialRecord, rec checkedCredential, by issuance, t
 // identity kept here as its issuer is in that identity's key log, with the
 // contents its identifier names.
 func mayBeTakenIn(keep CredentialRecord, genuine bool, by issuance) error {
-	if receivedCredential(keep.Status) && by.keptHere && !(by.inItsLog && genuine) {
+	if ReceivedCredential(keep.Status) && by.keptHere && !(by.inItsLog && genuine) {
 		return ErrNotInItsIssuersLog
 	}
 	return nil

@@ -3039,7 +3039,7 @@ func (s *CoreServer) handleReceiveCredential(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	log.Printf("[identity-agent-core] CREDENTIAL: Received %s (format=%s) for holder %s", said, req.Format, identity.AID)
+	log.Printf("[identity-agent-core] CREDENTIAL: Received %s (format=%s) for holder %s", said, req.Format, held.HolderAID)
 	jsonreply.Write(w, http.StatusCreated, map[string]interface{}{"said": said, "status": held.Status})
 }
 
