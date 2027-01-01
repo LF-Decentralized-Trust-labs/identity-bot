@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 )
@@ -85,11 +86,20 @@ func (s *CoreServer) handleWhoThisAgentIs(w http.ResponseWriter, r *http.Request
 	}
 	out.YourGrantStands = true
 	if err := s.aMachinesGrantStands(grant.ControllerAID); err != nil {
+		// Not being able to read it is not that it does not stand.
+		if refuseWhatCouldNotBeRead(w, err) {
+			return
+		}
 		out.YourGrantStands = false
 		out.WhyYourGrantDoesNotStand = err.Error()
 	}
 	if s.DataStore != nil {
-		if identity, err := s.DataStore.GetIdentity(); err == nil && identity != nil {
+		identity, err := s.DataStore.GetIdentity()
+		if err != nil {
+			refuseWhatCouldNotBeRead(w, aGrantNotRead{fmt.Errorf("which identity this Identity Agent holds could not be read: %w", err), err})
+			return
+		}
+		if identity != nil {
 			out.AID = identity.AID
 		}
 		if profile, err := s.DataStore.GetProfile(); err == nil && profile != nil {

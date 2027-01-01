@@ -112,6 +112,9 @@ func (s *CoreServer) handleConversationsOfAPerson(w http.ResponseWriter, r *http
 	// The person is the one whose own statement the request carries: the key,
 	// the freshness, the one use and the request it is for are judged there.
 	person, _, err := s.thePersonAsking(r)
+	if refuseWhatCouldNotBeRead(w, err) {
+		return
+	}
 	if err != nil {
 		// No person is proved: not the gate's refusal of what a caller may reach
 		// (403), so a route open to a controller by ADR-050 is never read as one

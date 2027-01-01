@@ -129,8 +129,16 @@ func (s *CoreServer) controllerActsForTheOwner(
 		authenticated := howSureWeAreItIsThem(vouched, time.Now().UTC())
 		if ok, why := mayThisControllerDoThis(
 			r.Method, pattern, grant.ControllerAID, authenticated); !ok {
+			code := whyAControllerWasRefused(r.Method, pattern, authenticated)
+			// A statement was sent, and whose key it is checked against could
+			// not be read: the person may have proved enough.
+			if code == reasonScoreTooLow && !vouched.Measured && r.Header.Get(headerAuthLevelVouchedBy) != "" {
+				if _, kerr := s.theKeyEntitledToVouch(); errors.As(kerr, new(aGrantNotRead)) {
+					return kerr
+				}
+			}
 			return aControllerRefusedHere{
-				code:    whyAControllerWasRefused(r.Method, pattern, authenticated),
+				code:    code,
 				message: "this machine may act for you, but " + why,
 			}
 		}
@@ -144,6 +152,10 @@ func (s *CoreServer) controllerActsForTheOwner(
 		}
 		// A body is not a signature: say so, as the owner path does.
 		if refuseTheBody(w, err) {
+			return true
+		}
+		// Nor is a check that could not be made a refusal of this machine.
+		if refuseWhatCouldNotBeRead(w, err) {
 			return true
 		}
 		// A request carrying no controller headers at all is simply not from a
@@ -240,7 +252,7 @@ func (s *CoreServer) theControllerBehindIf(
 	waits, declares := hasABody(r), len(r.Header.Values(headerBodyDigest)) > 0
 	var letIn aMachineLetIn
 	if waits && !declares {
-		letIn.owners, _ = s.whoOwnsThisIdentity()
+		letIn.owners, letIn.ownersNotRead = s.whoOwnsThisIdentity()
 	}
 
 	// The grant decides whether this machine is anybody, and is looked up
@@ -254,8 +266,8 @@ func (s *CoreServer) theControllerBehindIf(
 	// reasons applies.
 	grant, live, err := s.controllers().Live(aid, now)
 	if err != nil {
-		return none, unmeasured, fmt.Errorf(
-			"which machines may act for this identity could not be read, so none were admitted: %w", err)
+		return none, unmeasured, aGrantNotRead{fmt.Errorf(
+			"which machines may act for this identity could not be read, so none were admitted: %w", err), err}
 	}
 	if !live {
 		// The refusal is the same either way; only what it SAYS depends on
@@ -307,7 +319,7 @@ func (s *CoreServer) theControllerBehindIf(
 	}
 
 	if waits && declares {
-		letIn.owners, _ = s.whoOwnsThisIdentity()
+		letIn.owners, letIn.ownersNotRead = s.whoOwnsThisIdentity()
 	}
 
 	// Proved to be this machine, so now held to the key log as the identity's
@@ -316,12 +328,12 @@ func (s *CoreServer) theControllerBehindIf(
 	// witnesses anything. Bringing the log level can remove this very machine,
 	// so its grant is read again and is the one carried forward.
 	if err := s.theLogKeptHereIsLevel(); err != nil {
-		return none, unmeasured, err
+		return none, unmeasured, s.refusedWhileNotLevel(aid, err)
 	}
 	grant, live, err = s.controllers().Live(aid, now)
 	if err != nil {
-		return none, unmeasured, fmt.Errorf(
-			"which machines may act for this identity could not be read, so none were admitted: %w", err)
+		return none, unmeasured, aGrantNotRead{fmt.Errorf(
+			"which machines may act for this identity could not be read, so none were admitted: %w", err), err}
 	}
 	if !live {
 		return none, unmeasured, s.whyThisMachineWasNotAdmitted(r, aid, sig, stamp, now)
@@ -335,8 +347,7 @@ func (s *CoreServer) theControllerBehindIf(
 	// what positively shows the grant no longer stands refuses; see
 	// theGrantDoesNotStand.
 	if why := s.theGrantDoesNotStand(grant); why != nil {
-		return none, unmeasured, fmt.Errorf("this machine is no longer authorised to act for this identity: %s. "+
-			"Ask the owner to authorise it again from the machine holding the identity", why)
+		return none, unmeasured, noLongerAuthorised(why)
 	}
 
 	// Signed by the machine, and its grant stands: only now is it told whether
@@ -811,7 +822,7 @@ func (s *CoreServer) theKeyEntitledToVouch() (string, error) {
 		// Then the sealed record, and only for the owner the log named.
 		sealed, serr := s.sealedOwnerAuthority()
 		if theSealCannotBeRead(serr) {
-			return "", fmt.Errorf("the owner record sealed on this machine cannot be read, so nobody may speak for it: %w", serr)
+			return "", aGrantNotRead{fmt.Errorf("the owner record sealed on this machine cannot be read, so nobody may speak for it: %w", serr), serr}
 		}
 		if serr == nil && sealed != nil &&
 			sealed.AID == owner && sealed.PublicKey != "" {
@@ -827,7 +838,7 @@ func (s *CoreServer) theKeyEntitledToVouch() (string, error) {
 	// before the machine was reachable.
 	sealed, serr := s.sealedOwnerAuthority()
 	if theSealCannotBeRead(serr) {
-		return "", fmt.Errorf("the owner record sealed on this machine cannot be read, so nobody may speak for it: %w", serr)
+		return "", aGrantNotRead{fmt.Errorf("the owner record sealed on this machine cannot be read, so nobody may speak for it: %w", serr), serr}
 	}
 	if serr == nil && sealed != nil && sealed.PublicKey != "" {
 		return sealed.PublicKey, nil
@@ -845,7 +856,7 @@ func (s *CoreServer) whoThisIdentityAgentIs() (string, error) {
 	}
 	identity, err := s.DataStore.GetIdentity()
 	if err != nil {
-		return "", fmt.Errorf("which identity this Identity Agent holds could not be read, so no signed request was admitted: %w", err)
+		return "", aGrantNotRead{fmt.Errorf("which identity this Identity Agent holds could not be read, so no signed request was admitted: %w", err), err}
 	}
 	if identity == nil {
 		return "", nil

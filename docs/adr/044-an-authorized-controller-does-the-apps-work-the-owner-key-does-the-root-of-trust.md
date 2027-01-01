@@ -328,6 +328,13 @@ before a machine's request is admitted:
   the log kept here does not. The machine is told which, and the witnesses are asked again
   after 30 seconds. A log behind a rotation is put right by a restore; a machine its
   owners have replaced stays so.
+- Not being admitted for that reason is answered 503 with the reason `could_not_check`,
+  and so is a request that rests on a record this Identity Agent cannot read. 403 says
+  that the caller may not do this. A machine whose removal or withdrawn grant is on
+  record here is answered 403, whether or not the witnesses answer; only where it cannot
+  be read whether a new grant waits for it is it answered 503. Neither answer lets
+  anything through, and whoever has not proved which machine, owner or application they
+  are is told no more than the refusal they would get in any case.
 - What an admitted machine's request may authorise is the check already made of every
   request (ADR-050): its Controller Grant must be in force in the registry kept here,
   which the steps above have brought up to date. A row put back in the file after its

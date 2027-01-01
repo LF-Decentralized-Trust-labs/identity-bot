@@ -134,7 +134,7 @@ func (s *CoreServer) theStandingGrantOf(aid string, now time.Time) (ControllerGr
 	current, had, err := s.controllers().Get(aid)
 	switch {
 	case err != nil:
-		return ControllerGrant{}, fmt.Errorf("this machine's grant could not be read: %w", err)
+		return ControllerGrant{}, aGrantNotRead{fmt.Errorf("this machine's grant could not be read: %w", err), err}
 	case !had:
 		return ControllerGrant{}, fmt.Errorf("this machine's grant has been removed")
 	}
@@ -180,13 +180,19 @@ func (s *CoreServer) grantStillStands(said string) error {
 		return fmt.Errorf("this machine's grant is not on record")
 	}
 	rec, err := s.DataStore.GetCredential(said)
-	if err != nil || rec == nil {
+	if err != nil {
+		return aGrantNotRead{fmt.Errorf("this machine's grant could not be read: %w", err), err}
+	}
+	if rec == nil {
 		return fmt.Errorf("this machine's grant is not on record")
 	}
 	if rec.Status != "issued" {
 		return fmt.Errorf("this machine's grant has been withdrawn")
 	}
 	_, status, err := s.credentialLog(rec.RegistrySAID, said)
+	if errors.As(err, new(aGrantNotRead)) {
+		return aGrantNotRead{fmt.Errorf("whether this machine's grant is in force in the registry could not be read: %w", err), err}
+	}
 	if err != nil || status != keri.StatusIssued {
 		return fmt.Errorf("this machine's grant is not in force in the registry")
 	}

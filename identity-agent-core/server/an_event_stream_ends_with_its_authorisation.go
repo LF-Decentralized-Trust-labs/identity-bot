@@ -42,7 +42,10 @@ func (s *CoreServer) whoOpens(r *http.Request) (whoOpenedAStream, error) {
 	}
 	if g, ok := TheControllerThatAsked(r); ok {
 		owners, err := s.whoOwnsThisIdentity()
-		return whoOpenedAStream{machine: aMachineLetIn{grant: g, owners: owners}}, err
+		if err != nil {
+			return whoOpenedAStream{}, aGrantNotRead{err, err}
+		}
+		return whoOpenedAStream{machine: aMachineLetIn{grant: g, owners: owners}}, nil
 	}
 	if owner, ok := r.Context().Value(theOwnerWhoSignedKey{}).(OwnerAuthority); ok {
 		return whoOpenedAStream{owner: &owner}, nil
