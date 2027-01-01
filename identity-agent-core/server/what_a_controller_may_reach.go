@@ -337,7 +337,10 @@ var controllerOwnerOnly = map[string]string{
 // without changing watching; it is not set here, so it needs the default like
 // everything else. This table is the only place a minimum is set
 // today; a setting the owner can change is future work.
-var controllerMinimumScore = map[string]int{}
+var controllerMinimumScore = map[string]int{
+	// Whoever is at a borrowed machine may leave it, however they were measured.
+	"POST /api/controller/give-back": permission.NoMinimumScore,
+}
 
 // isOwnerOnly reports whether this route is closed to a controller at any
 // score, and why.

@@ -1462,6 +1462,8 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		// other way to learn the ceremony finished — it asks, rather than being
 		// told, which needs no channel back to a machine never spoken to.
 		r.Get("/controller/agent", s.handleWhoThisAgentIs)
+		// A borrowed machine ends its own authorisation, and no other.
+		r.Post("/controller/give-back", s.handleGiveBackMyPermission)
 
 		// Which half this installation is running. Written by the app on this
 		// computer when it is pointed at an agent elsewhere, and read back so a
