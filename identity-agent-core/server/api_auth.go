@@ -419,6 +419,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 			}
 
 			r = withSignedBodyBound(r, pattern)
+			limitPublicBody(w, r, pattern)
 
 			class := classify(r.Method, pattern)
 			if _, ok := s.extraOpen[r.Method+" "+pattern]; ok && class == accessOwner {

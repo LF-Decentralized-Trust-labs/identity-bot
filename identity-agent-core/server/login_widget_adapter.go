@@ -1,13 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"identity-agent-core/internal/boundedread"
 	"identity-agent-core/internal/jsonreply"
 )
 
@@ -302,8 +302,12 @@ func (s *CoreServer) handleCreateLoginSession(w http.ResponseWriter, r *http.Req
 	}
 	// An empty body asks for nothing in particular. One that cannot be read is
 	// refused: whatever it asks for would be left out.
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		http.Error(w, "bad json", http.StatusBadRequest)
+	raw, err := boundedread.All(r.Body, maxSignInStart)
+	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		err = json.Unmarshal(raw, &body)
+	}
+	if err != nil {
+		http.Error(w, "bad json", boundedread.Status(err))
 		return
 	}
 	if body.required() {
