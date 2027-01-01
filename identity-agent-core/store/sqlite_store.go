@@ -32,6 +32,8 @@ type SQLiteStore struct {
 	written atomic.Pointer[func()]
 	// forgetTheWrites ends the database telling this store of its writes.
 	forgetTheWrites func()
+	// changes tells whether anything was written (ChangeMark).
+	changes *sqlitedb.Changes
 	// stopKeepingSmall stops giving the database's free space back.
 	stopKeepingSmall func()
 }
@@ -54,6 +56,13 @@ func (s *SQLiteStore) somethingWasWritten() {
 	}
 }
 
+// ChangeMark stands for what this store holds now, and costs much less than
+// reading it. Take it BEFORE reading something dear: while a later ChangeMark is
+// the same, nothing was written to the store since, and what was read still
+// stands. See sqlitedb.Changes for what it doesn't show. An error means nothing
+// is known: read again.
+func (s *SQLiteStore) ChangeMark() (string, error) { return s.changes.Mark() }
+
 // NewSQLiteStore opens (or creates) identity.db in the given data directory,
 // applies schema migrations, and migrates any existing JSON FileStore data.
 //
@@ -69,7 +78,7 @@ func NewSQLiteStore(dir string) (*SQLiteStore, error) {
 
 	dbPath := filepath.Join(dir, "identity.db")
 	// Every setting on every connection the pool opens (sqlitedb).
-	s := &SQLiteStore{dir: dir}
+	s := &SQLiteStore{dir: dir, changes: sqlitedb.ChangesOf(dbPath)}
 	db, forget, err := sqlitedb.OpenAndTellOfEachWrite(dbPath, sqlitedb.Settings{ForeignKeys: true}, s.somethingWasWritten)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open identity.db: %w", err)
@@ -94,6 +103,9 @@ func NewSQLiteStore(dir string) (*SQLiteStore, error) {
 func (s *SQLiteStore) Close() error {
 	if s.stopKeepingSmall != nil {
 		s.stopKeepingSmall()
+	}
+	if s.changes != nil {
+		_ = s.changes.Close() // it only ever read
 	}
 	s.written.Store(nil)
 	if s.forgetTheWrites != nil {
