@@ -269,7 +269,8 @@ func (s *CoreServer) pruneOwnerConsentsLocked(q *ownerConsentQueue, now time.Tim
 // Only Asks still open, and outcomes of askers within their share still
 // fresh, can leave no room.
 //
-// What has ended is read under one key state, read once. If it cannot be
+// What has ended is read under one key state, read once, and each machine that
+// asked as it stands now (whatAsksRestOn). If the key state cannot be
 // read, nothing is forgotten and the error is returned: an Ask still open
 // must never read as void, and be forgotten, because of a failed read.
 func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker ownerConsentAskedBy) (bool, error) {
@@ -281,9 +282,16 @@ func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker o
 		return false, err
 	}
 	type ended struct {
-		id string
-		at time.Time
+		id       string
+		at, made time.Time
 	}
+	before := func(a, b ended) bool {
+		if a.at.Equal(b.at) {
+			return a.made.Before(b.made)
+		}
+		return a.at.Before(b.at)
+	}
+	rests := s.asksRestOn(keyState)
 	kept := map[ownerConsentAskedBy]int{}
 	endedBy := map[ownerConsentAskedBy][]ended{}
 	whose := func(rec *ownerConsentRecord) ownerConsentAskedBy {
@@ -291,20 +299,23 @@ func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker o
 	}
 	for id, rec := range q.records {
 		kept[whose(rec)]++
-		if st, _ := outcomeUnder(rec, now, keyState); st != ownerConsentClosed {
+		if st, _ := outcomeUnder(rec, now, rests); st != ownerConsentClosed {
 			continue
 		}
 		at := rec.Closed
 		if at.IsZero() {
 			at = rec.Expires
 			if !now.After(at) {
-				at = rec.Created // void: it ended when the keys moved, some time after it was made
+				// Void, or ended with the machine that asked, at a time nobody
+				// wrote down: kept as ended now, when it is first seen here, so
+				// it is not forgotten sooner than one whose end was recorded.
+				rec.Closed, at = now, now
 			}
 		}
-		endedBy[whose(rec)] = append(endedBy[whose(rec)], ended{id, at})
+		endedBy[whose(rec)] = append(endedBy[whose(rec)], ended{id, at, rec.Created})
 	}
 	for k := range endedBy {
-		sort.Slice(endedBy[k], func(i, j int) bool { return endedBy[k][i].at.Before(endedBy[k][j].at) })
+		sort.Slice(endedBy[k], func(i, j int) bool { return before(endedBy[k][i], endedBy[k][j]) })
 	}
 	full := func() bool { return len(q.records) >= maxOwnerConsentsKept }
 	forgetOldest := func(of ownerConsentAskedBy) {
@@ -341,7 +352,7 @@ func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker o
 			}
 		}
 	}
-	sort.Slice(aged, func(i, j int) bool { return aged[i].at.Before(aged[j].at) })
+	sort.Slice(aged, func(i, j int) bool { return before(aged[i], aged[j]) })
 	for _, e := range aged {
 		if !full() {
 			break
@@ -351,8 +362,8 @@ func (s *CoreServer) makeRoomLocked(q *ownerConsentQueue, now time.Time, asker o
 	return !full(), nil
 }
 
-// readOwnKeyState is ownKeyState, read where Asks are forgotten. A variable so
-// a test can make the read fail.
+// readOwnKeyState is ownKeyState, read where Asks are held to the key state they
+// were made under. A variable so a test can make the read fail.
 var readOwnKeyState = (*CoreServer).ownKeyState
 
 // saveOwnerConsentsLocked writes every Ask, whole, in place of the file.
@@ -413,32 +424,41 @@ func (s *CoreServer) ownKeyState() (string, error) {
 }
 
 // effectiveOutcome is how rec stands when read: a pending Ask past its expiry
-// is expired, and one made under a key state that is no longer this Identity
-// Agent's newest is void. Neither is stored: each is a fact read at the time.
-func (s *CoreServer) effectiveOutcome(rec *ownerConsentRecord, now time.Time) (state, outcome string) {
-	if rec.State != ownerConsentPending || now.After(rec.Expires) {
-		return outcomeUnder(rec, now, "")
+// is expired, one whose asker is no longer let in as it was when it asked is
+// withdrawn, and one made under a key state that is no longer this Identity
+// Agent's newest is void. None is stored: each is a fact read at the time, and
+// ended is why, or "" where rec did not end by one of them. What cannot be read
+// ends nothing: rec still waits, and no answer to it is accepted until it can
+// (theKeyStateIsAsAsked, theAskerIsStillLetIn).
+func (s *CoreServer) effectiveOutcome(rec *ownerConsentRecord, now time.Time) (state, outcome, ended string) {
+	keyState := ""
+	if rec.State == ownerConsentPending && !now.After(rec.Expires) {
+		keyState, _ = readOwnKeyState(s) // "" where it cannot be read
 	}
-	ks, err := s.ownKeyState()
-	if err != nil {
-		return ownerConsentClosed, outcomeVoid
-	}
-	return outcomeUnder(rec, now, ks)
+	return howItStandsUnder(rec, now, s.asksRestOn(keyState))
 }
 
-// outcomeUnder is effectiveOutcome with this Identity Agent's key state
-// already read, for a pass over many Asks.
-func outcomeUnder(rec *ownerConsentRecord, now time.Time, keyState string) (state, outcome string) {
+// outcomeUnder is effectiveOutcome with what the Asks rest on already read,
+// for a pass over many.
+func outcomeUnder(rec *ownerConsentRecord, now time.Time, rests *whatAsksRestOn) (state, outcome string) {
+	state, outcome, _ = howItStandsUnder(rec, now, rests)
+	return state, outcome
+}
+
+func howItStandsUnder(rec *ownerConsentRecord, now time.Time, rests *whatAsksRestOn) (state, outcome, ended string) {
 	if rec.State != ownerConsentPending {
-		return rec.State, rec.Outcome
+		return rec.State, rec.Outcome, ""
 	}
 	if now.After(rec.Expires) {
-		return ownerConsentClosed, outcomeExpired
+		return ownerConsentClosed, outcomeExpired, "the owner did not answer in time"
 	}
-	if keyState != rec.KeyState {
-		return ownerConsentClosed, outcomeVoid
+	if why := rests.endedWithItsAsker(rec, now); why != "" {
+		return ownerConsentClosed, outcomeWithdrawn, why
 	}
-	return ownerConsentPending, ""
+	if rests.keyState != "" && rests.keyState != rec.KeyState {
+		return ownerConsentClosed, outcomeVoid, "this organisation's keys or owners changed after the owner was asked; ask again"
+	}
+	return ownerConsentPending, "", ""
 }
 
 // checkShown says why lines cannot be shown to the owner as they are.
@@ -520,7 +540,7 @@ type ownerConsentView struct {
 
 // viewOf is rec as it is read now.
 func (s *CoreServer) viewOf(rec *ownerConsentRecord, now time.Time) ownerConsentView {
-	state, outcome := s.effectiveOutcome(rec, now)
+	state, outcome, ended := s.effectiveOutcome(rec, now)
 	v := ownerConsentView{ID: rec.ID, State: state, Outcome: outcome, Reason: rec.Reason, ResultStatus: rec.ResultStatus,
 		Act: rec.Act, Expires: rec.Expires.UTC().Format(time.RFC3339)}
 	var ask ownerConsentAsk
@@ -530,13 +550,8 @@ func (s *CoreServer) viewOf(rec *ownerConsentRecord, now time.Time) ownerConsent
 			v.Pointer = base + "/i/" + rec.Token
 		}
 	}
-	if rec.State == ownerConsentPending {
-		switch outcome {
-		case outcomeExpired:
-			v.Reason = "the owner did not answer in time"
-		case outcomeVoid:
-			v.Reason = "this organisation's keys or owners changed after the owner was asked; ask again"
-		}
+	if ended != "" {
+		v.Reason = ended
 	}
 	return v
 }
@@ -615,8 +630,10 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 	// Who asked, as the owner gave it: a controller by the label the owner
 	// gave it when authorising it, never by anything it says of itself.
 	askedBy := ownerConsentAskedBy{Kind: "owner"}
+	var askerGranted time.Time
 	if g, ok := TheControllerThatAsked(r); ok {
 		askedBy = ownerConsentAskedBy{Kind: "controller", AID: g.ControllerAID, Label: labelForTheOwner(g.Label)}
+		askerGranted = g.GrantedAt
 	}
 
 	frozen := FrozenRequest{Method: method, Path: in.Path, Body: body, Params: params}
@@ -691,7 +708,7 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := &ownerConsentRecord{
 		ID: askDigest(signedAsk), Token: token, Ask: signedAsk, Act: actName, Method: method, Path: in.Path, Body: body,
-		BodyDigest: bodyDigest, Precondition: pre, KeyState: keyState, Owner: owner, AskedBy: askedBy, Nonce: ask.Nonce,
+		BodyDigest: bodyDigest, Precondition: pre, KeyState: keyState, Owner: owner, AskedBy: askedBy, AskerGranted: askerGranted, Nonce: ask.Nonce,
 		State: ownerConsentPending, Created: now, Expires: expires,
 	}
 	status, refusal := http.StatusCreated, ""
@@ -707,9 +724,9 @@ func (s *CoreServer) handleAskTheOwner(w http.ResponseWriter, r *http.Request) {
 	var stale *ownerConsentRecord
 	err = s.withOwnerConsents(func(q *ownerConsentQueue) error {
 		s.pruneOwnerConsentsLocked(q, now)
-		waiting := 0
+		waiting, rests := 0, s.asksRestOn(keyState)
 		for _, other := range q.records {
-			st, _ := outcomeUnder(other, now, keyState)
+			st, _ := outcomeUnder(other, now, rests)
 			if st != ownerConsentPending && st != ownerConsentExecuting {
 				continue
 			}
@@ -801,7 +818,7 @@ func (s *CoreServer) signOwnerConsentAsk(ask ownerConsentAsk) ([]byte, error) {
 }
 
 // ownerConsentAskBytes is the Ask of action 10 served at /i/{token}, exactly
-// as it was signed, while it waits for the owner.
+// as it was signed, only while it waits for the owner.
 func (s *CoreServer) ownerConsentAskBytes(token string) ([]byte, bool) {
 	if token == "" {
 		return nil, false
@@ -809,7 +826,10 @@ func (s *CoreServer) ownerConsentAskBytes(token string) ([]byte, bool) {
 	var out []byte
 	_ = s.withOwnerConsents(func(q *ownerConsentQueue) error {
 		for _, rec := range q.records {
-			if rec.Token == token && rec.State == ownerConsentPending {
+			if rec.Token != token {
+				continue
+			}
+			if state, _, _ := s.effectiveOutcome(rec, time.Now().UTC()); state == ownerConsentPending {
 				out = rec.Ask
 			}
 		}
@@ -899,7 +919,7 @@ func (s *CoreServer) closeOwnerConsent(w http.ResponseWriter, r *http.Request, o
 			return nil
 		}
 		now := time.Now().UTC()
-		if st, _ := s.effectiveOutcome(rec, now); st != ownerConsentPending {
+		if st, _, _ := s.effectiveOutcome(rec, now); st != ownerConsentPending {
 			status, refusal = http.StatusConflict, "this request is no longer waiting for the owner"
 			return nil
 		}

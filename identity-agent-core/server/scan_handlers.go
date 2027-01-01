@@ -37,6 +37,13 @@ func (s *CoreServer) mountScanRoutes(r chi.Router) {
 // serves it.
 const maxAskBytes = boundedread.Document
 
+// errAskNotThere is a pointer that nothing is served at.
+var errAskNotThere = errors.New("fetch Ask: status 404")
+
+// askNotThereAtTheTap is what a person who answered an Ask is told where it was
+// shown to them and is no longer served: an Ask is served only while it waits.
+const askNotThereAtTheTap = "This request can no longer be found. It has probably been answered already or has ended. Nothing was sent just now."
+
 func (s *CoreServer) buildAskContext(rawURL string) (AskContext, error) {
 	ctx, err := parseAskPointer(rawURL)
 	if err != nil {
@@ -48,6 +55,9 @@ func (s *CoreServer) buildAskContext(rawURL string) (AskContext, error) {
 		return AskContext{}, fmt.Errorf("fetch Ask: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return AskContext{}, errAskNotThere
+	}
 	if resp.StatusCode != http.StatusOK {
 		return AskContext{}, fmt.Errorf("fetch Ask: status %d", resp.StatusCode)
 	}
@@ -176,6 +186,10 @@ func (s *CoreServer) handleScanExecute(w http.ResponseWriter, r *http.Request) {
 	if !kept {
 		var err error
 		ctx, err = s.buildAskContext(body.URL)
+		if errors.Is(err, errAskNotThere) {
+			http.Error(w, askNotThereAtTheTap, http.StatusGone)
+			return
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

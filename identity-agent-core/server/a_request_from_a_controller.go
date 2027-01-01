@@ -902,8 +902,11 @@ func (s *CoreServer) theGrantDoesNotStand(g ControllerGrant) error {
 		}
 		return s.rowIsItsGrant(g)
 	}
+	var notRead error
 	if g.CredentialPending {
-		switch s.waitingStateOf(g.ControllerAID) {
+		var state string
+		state, notRead = s.waitingStateOfOrWhyNot(g.ControllerAID)
+		switch state {
 		case SigningStatusRefused:
 			return fmt.Errorf("this machine's grant was refused on the device that holds the identity's key")
 		case SigningStatusExpired:
@@ -914,10 +917,15 @@ func (s *CoreServer) theGrantDoesNotStand(g ControllerGrant) error {
 	}
 	once, err := s.grantsOnceIssuedTo(g.ControllerAID)
 	if err != nil {
-		return fmt.Errorf("whether this machine was ever granted could not be read, so it was not admitted: %w", err)
+		return aGrantNotRead{fmt.Errorf("whether this machine was ever granted could not be read, so it was not admitted: %w", err), err}
 	}
 	if len(once) == 0 {
 		return nil
+	}
+	// Once granted, and whether a grant waits for it now could not be read. It
+	// is not told that its grant is withdrawn or lost, since a new one may wait.
+	if notRead != nil {
+		return aGrantNotRead{fmt.Errorf("whether this machine's grant still waits could not be read, so it was not admitted: %w", notRead), notRead}
 	}
 	// A machine whose grant waited, where nothing waits any more and the
 	// newest grant it was issued is not in force: what the device signed was
@@ -930,6 +938,13 @@ func (s *CoreServer) theGrantDoesNotStand(g ControllerGrant) error {
 	return fmt.Errorf("this machine was granted before, and its record no longer names its grant")
 }
 
+// aGrantNotRead is a refusal of theGrantDoesNotStand that shows nothing of the
+// grant: what would show whether it stands could not be read. It says what the
+// gate says, and cause is what could not be read.
+type aGrantNotRead struct{ says, cause error }
+
+func (e aGrantNotRead) Error() string { return e.says.Error() }
+
 // grantIsNotWithdrawn refuses a Controller Grant credential this Identity Agent
 // holds evidence against: not on record, not in force by its record, or ending
 // revoked in the transaction log kept for it. A log that is not kept, or does
@@ -940,7 +955,7 @@ func (s *CoreServer) grantIsNotWithdrawn(said string) error {
 	}
 	rec, err := s.DataStore.GetCredential(said)
 	if err != nil {
-		return fmt.Errorf("this machine's grant could not be read, so it was not admitted: %w", err)
+		return aGrantNotRead{fmt.Errorf("this machine's grant could not be read, so it was not admitted: %w", err), err}
 	}
 	if rec == nil {
 		return fmt.Errorf("this machine's grant is not on record")

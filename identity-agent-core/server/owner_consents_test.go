@@ -37,6 +37,10 @@ type consentWorld struct {
 	ran   []FrozenRunOf // every request run on a consent
 	// slow holds a run open, so two answers can race.
 	slow time.Duration
+	// onState, where a test sets it, runs each time the act's StateOf is asked:
+	// when the owner is asked, when an answer is checked, and under the lock a
+	// request runs under, just before it runs.
+	onState func()
 }
 
 // FrozenRunOf is one request run on a consent, as the test saw it.
@@ -70,6 +74,9 @@ func aConsentWorld(t *testing.T) *consentWorld {
 			return []string{"Make the thing " + QuotedLabel(f.Params["name"]) + "."}, nil
 		},
 		StateOf: func(FrozenRequest) (string, string, error) {
+			if cw.onState != nil {
+				cw.onState()
+			}
 			cw.mu.Lock()
 			defer cw.mu.Unlock()
 			return cw.state, "", nil
@@ -368,7 +375,8 @@ func TestAnActsWordsAreHeldToWhatTheOwnerCanRead(t *testing.T) {
 	}
 }
 
-// keepAsks puts n Asks in the store as made by asker, open or ended.
+// keepAsks puts n Asks in the store as made by asker, open or ended. A
+// controller that asked for an open one is on the list of machines.
 func (cw *consentWorld) keepAsks(t *testing.T, n int, asker func(i int) ownerConsentAskedBy, open bool) {
 	t.Helper()
 	keyState, err := cw.s.ownKeyState()
@@ -376,10 +384,27 @@ func (cw *consentWorld) keepAsks(t *testing.T, n int, asker func(i int) ownerCon
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
+	granted := map[string]time.Time{}
+	for i := 0; open && i < n; i++ {
+		by := asker(i)
+		if _, done := granted[by.AID]; done || by.Kind == "owner" {
+			continue
+		}
+		g, had, err := cw.s.controllers().Get(by.AID)
+		if err == nil && !had {
+			g = ControllerGrant{ControllerAID: by.AID, PublicKey: "a key", Label: by.Label, Grade: GradeEnrolled, GrantedAt: now.Add(-24 * time.Hour)}
+			err = cw.s.controllers().Put(g)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		granted[by.AID] = g.GrantedAt
+	}
 	if err := cw.s.withOwnerConsents(func(q *ownerConsentQueue) error {
 		for i := 0; i < n; i++ {
 			rec := &ownerConsentRecord{
-				ID: fmt.Sprintf("E%s%05d", map[bool]string{true: "OPEN", false: "DONE"}[open], i), Act: thingsAct, Method: "POST",
+				AskerGranted: granted[asker(i).AID],
+				ID:           fmt.Sprintf("E%s%05d", map[bool]string{true: "OPEN", false: "DONE"}[open], i), Act: thingsAct, Method: "POST",
 				Path: fmt.Sprintf("/api/test-consent/things/kept%d", i), KeyState: keyState, AskedBy: asker(i),
 				State: ownerConsentPending, Created: now.Add(time.Duration(i-n) * time.Minute), Expires: now.Add(time.Hour),
 			}
