@@ -1033,6 +1033,8 @@ type InvocationEventFilter struct {
 	// they usually actually have: not "what did this caller do" but "what was done
 	// for this task, by whoever did it".
 	WorkItem string
+	// Reason is the whole reason, as the row gives it.
+	Reason string
 	// ResultStatus is ok | denied | error | started | escalated. Anything else matches nothing rather than
 	// being ignored, so a typo shows up as an empty result instead of silently
 	// widening the query back to everything.
@@ -1095,6 +1097,10 @@ func (l *Log) QueryInvocationEvents(f InvocationEventFilter) ([]InvocationEvent,
 	if f.WorkItem != "" {
 		q += " AND work_item = ?"
 		args = append(args, f.WorkItem)
+	}
+	if f.Reason != "" {
+		q += " AND reason = ?"
+		args = append(args, f.Reason)
 	}
 	if f.ResultStatus != "" {
 		q += " AND result_status = ?"

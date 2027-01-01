@@ -229,7 +229,7 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		result.Reason = "proof of duplicity was found earlier, and the alert about it could not be stored yet"
 		result.OverallOutcome = "duplicity"
 		s.emit("kel_duplicity_detected", map[string]interface{}{
-			"aid": in.AID, "seq": seq, "reason": result.Reason,
+			"aid": in.AID, "seq": seq, "place": contestedPlace(*held), "reason": result.Reason,
 		})
 		return result, nil
 	}
@@ -411,24 +411,25 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 	// two events by the one controller, which one source's evidence is enough to show.
 	shouldBlock := false
 	blockReason := ""
+	place := seq // the contested one, which the presented log may go on past
 	var heldAlert *DuplicityAlert
 	var evidence string
 	if l1Fork != nil {
 		// This agent's own kept log and the presented one hold two events at one
 		// place, each signed by the controller: proof, shown by both events.
 		shouldBlock = true
-		blockReason = "proof of duplicity: " + l1Fork.Reason
+		blockReason, place = "proof of duplicity: "+l1Fork.Reason, l1Fork.Evidence.SequenceNum
 		evidence = l1Fork.Evidence.json()
 	} else if aheadFork != nil {
 		// Two logs that are each ahead of the presented one, and conflict, each
 		// validly signed: a fork, shown by the two events whoever holds them.
 		shouldBlock = true
-		blockReason = "proof of duplicity: " + aheadFork.Reason
+		blockReason, place = "proof of duplicity: "+aheadFork.Reason, aheadFork.Evidence.SequenceNum
 		l2URL = aheadForkURL
 		evidence = aheadFork.Evidence.json()
 	} else if fork != nil {
 		shouldBlock = true
-		blockReason = "proof of duplicity: " + fork.proof.Reason
+		blockReason, place = "proof of duplicity: "+fork.proof.Reason, fork.proof.Evidence.SequenceNum
 		l2URL, l2Resp = fork.w.URL, fork.resp
 		evidence = fork.proof.Evidence.json()
 	} else if held, err := s.forkedByOpenAlert(ctx, in, answers, seq); err != nil {
@@ -446,7 +447,7 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		// cannot be used to wait the block out, and neither can one more event.
 		// The owner resolving the alert ends it.
 		shouldBlock = true
-		heldAlert = held
+		heldAlert, place = held, contestedPlace(*held)
 		blockReason = "an alert about two histories of this identity is still open"
 	}
 
@@ -519,7 +520,7 @@ func (s *Service) VerifyKel(ctx context.Context, in VerifyKelInput) (*VerifyKelR
 		result.OverallOutcome = "duplicity"
 		result.duplicityAlert = alert
 		s.emit("kel_duplicity_detected", map[string]interface{}{
-			"aid": in.AID, "seq": seq, "reason": blockReason,
+			"aid": in.AID, "seq": seq, "place": place, "reason": blockReason,
 		})
 		_ = s.AnchorAlertToKEL(alert)
 		return result, nil
