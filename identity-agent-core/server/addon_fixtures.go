@@ -47,6 +47,19 @@ func (fixtureWrapper) AgentWithDerivedIdentity(t coretypes.TB) *CoreServer {
 func (fixtureWrapper) AnAuthorisedMachine(t coretypes.TB, s *CoreServer, grade ControllerGrade) (string, []byte) {
 	return anAuthorisedMachine(t, s, grade)
 }
+func (fixtureWrapper) AnEarlierCopy(t coretypes.TB, s *CoreServer) string {
+	return anEarlierCopy(t, &controllerWorld{s: s})
+}
+func (fixtureWrapper) StartedOn(t coretypes.TB, was *CoreServer, dir string, witnessed func() ([]store.EventRecord, error)) *CoreServer {
+	t.Helper()
+	s := startedOn(t, &controllerWorld{s: was}, dir, witnessed)
+	if err := s.initAssetHandler(); err != nil {
+		t.Fatal(err)
+	}
+	s.logForTest(t, dir)
+	s.router = s.buildRouter()
+	return s
+}
 func (fixtureWrapper) AnchorAfter(t coretypes.TB, n int) { anchorAfter(t, n) }
 func (fixtureWrapper) AsThatMachine(t coretypes.TB, aid string, method string, path string, body string, seed []byte, level authprovider.Level, measuredAt time.Time) *http.Request {
 	return asThatMachine(t, aid, method, path, body, seed, level, measuredAt)

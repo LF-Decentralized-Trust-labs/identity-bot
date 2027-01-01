@@ -57,6 +57,12 @@ type Fixtures interface {
 	AcdcOf(t TB, s *server.CoreServer, said string) map[string]interface{}
 	AgentWithDerivedIdentity(t TB) *server.CoreServer
 	AnAuthorisedMachine(t TB, s *server.CoreServer, grade server.ControllerGrade) (string, []byte)
+	// AnEarlierCopy copies the data s keeps now to a directory of its own, and
+	// StartedOn is an Identity Agent of the same identity started on such a copy,
+	// whose witnesses hold the key log witnessed gives, or cannot be read where
+	// it gives an error.
+	AnEarlierCopy(t TB, s *server.CoreServer) string
+	StartedOn(t TB, was *server.CoreServer, dir string, witnessed func() ([]store.EventRecord, error)) *server.CoreServer
 	AnchorAfter(t TB, n int)
 	AnchorAtLeastEvery(t TB, d time.Duration)
 	AsThatMachine(t TB, aid string, method string, path string, body string, seed []byte, level authprovider.Level, measuredAt time.Time) *http.Request

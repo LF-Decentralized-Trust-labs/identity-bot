@@ -9,7 +9,7 @@ import (
 
 // What the Identity Agent does on every tick, until it stops: anchor its record
 // where it anchors one, adopt what the device that holds the key has signed,
-// ask again for withdrawals still waiting, check again that the key log kept
+// ask again for withdrawals still waiting, check that the key log kept
 // here is level with its witnesses, write into it any machine's removal that
 // could not be written when it was made, keep its witnesses up to date.
 // Every Identity Agent runs this loop, whatever add-ons it includes.

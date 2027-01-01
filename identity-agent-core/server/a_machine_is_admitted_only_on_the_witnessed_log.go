@@ -54,17 +54,19 @@ import (
 // An identity that names no witnesses has no record of its key log outside
 // this machine, so there is nothing to compare with.
 //
-// The check is made at the first such request after a start, and again on
+// The check is made on the first tick after a start where a machine is listed,
+// or sooner for a machine that sends a request or an add-on that asks
+// (addon.Host.KeyLogIsLevel), and again on
 // every tick once the last check is levelRecheckAfter old: a disk only goes
 // back while this Identity Agent is not running on it, but a second copy of
 // it, started before a removal and left running, never starts again, and
 // neither does a machine put back with its memory. A check that fails stops
 // admission until one succeeds, and a check older than levelStandsFor is made
 // again before a machine is admitted, so a removal the witnesses hold reaches
-// a copy left running within that time, however its ticks are held up. The
-// first check is asked for by a request a machine has already proved it
-// signed, never by a request nobody has proved. Every machine's request waits
-// while the witnesses are read.
+// a copy left running within that time, however its ticks are held up. A
+// request makes the check only once a machine has proved it signed it, never
+// one nobody has proved. Every machine's request waits while the witnesses are
+// read.
 
 // levelRetryEvery is how long a failed read of the witnessed log stands before
 // the witnesses are asked again.
@@ -151,17 +153,28 @@ func (s *CoreServer) aCheckStands() (bool, error) {
 // level, it is checked again once that is levelRecheckAfter old, so that what
 // the witnesses hold beyond it is taken up while machines go on being admitted
 // on the check that still stands.
-// Where it has not been found level, or the last check failed, the next
-// machine's request checks it.
+// Where it has not been found level, or the last check failed, it is checked if
+// a machine is listed, so that a removal the witnesses hold is learned though
+// no machine asks. With none listed there is none to remove, and the witnesses
+// are not asked.
 func (s *CoreServer) keepTheLogLevel() {
 	s.level.checking.Lock()
 	defer s.level.checking.Unlock()
 	s.level.Lock()
-	due := !s.level.at.IsZero() && !stands(s.level.at, witnessNow(), levelRecheckAfter.get())
+	now := witnessNow()
+	level := !s.level.at.IsZero()
+	due := !stands(s.level.at, now, levelRecheckAfter.get()) &&
+		(level || !stands(s.level.tried, now, levelRetryEvery))
 	s.level.Unlock()
-	if due {
+	if due && (level || s.aMachineIsListed()) {
 		_ = s.checkTheLogIsLevel()
 	}
+}
+
+// aMachineIsListed is whether the file of machines lists any, or cannot be read.
+func (s *CoreServer) aMachineIsListed() bool {
+	all, err := s.controllers().All()
+	return err != nil || len(all) > 0
 }
 
 // checkTheLogIsLevel brings the key log kept here level with what its
