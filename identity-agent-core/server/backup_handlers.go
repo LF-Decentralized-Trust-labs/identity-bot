@@ -428,48 +428,33 @@ func (s *CoreServer) handleBackupDeleteDestination(w http.ResponseWriter, r *htt
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type backupReceiveRequest struct {
-	ProtocolVersion int    `json:"protocol_version"`
-	IdentityAID     string `json:"identity_aid"`
-	ArchiveB64      string `json:"archive_b64"`
-}
-
 // maxArchiveUpload bounds what an unauthenticated caller can make this agent
-// hold in memory.
-//
-// The offer decides whether an archive is KEPT, and it is consulted far too
-// late to decide whether one is READ: by then the body has been decoded into a
-// string and base64-decoded into bytes, so a machine accepting nothing for
-// nobody was as exposed as one that had volunteered. Every other route in this
-// package that takes a JSON body already limits it.
+// read.
 const maxArchiveUpload = boundedread.ArchiveUploadBase64 // 2 GiB of base64, 1.5 GiB of archive; the most boundedread.Archive lets be fetched back
 
 func (s *CoreServer) handleBackupReceive(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveUpload)
-	var req backupReceiveRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	// Nothing of the archive is read before this machine has said that it holds
+	// archives for the identity, and then it goes into a file as it arrives: this
+	// route is public, so neither may depend on how much is sent. The check
+	// inside ReceiveArchiveFrom is the authoritative one; this one refuses first.
+	aid, archive, err := backup.ReadPush(r.Body)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
-	// Consent before allocation, as far as it can be taken.
-	//
-	// The size limit above bounds the damage; it does not stop a machine that
-	// holds nothing for nobody from being made to allocate up to that limit.
-	// The identifier is small and arrives in the same body, so the offer can be
-	// consulted before the archive is decoded into a second copy. The
-	// authoritative check still runs inside ReceiveArchive — this one exists to
-	// refuse earlier, not instead.
-	if refusal := s.mayHold(req.IdentityAID); refusal != nil {
-		writeError(w, http.StatusConflict, "This machine will not hold that", refusal.Error())
-		return
+	refuse := func(why string) {
+		// Read to its end and kept nowhere, because a sender that is still
+		// sending when the connection closes never sees why it was refused.
+		_, _ = io.Copy(io.Discard, r.Body)
+		writeError(w, http.StatusConflict, "This machine will not hold that", why)
 	}
-	raw, err := backup.DecodeB64(req.ArchiveB64)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid archive", err.Error())
+	if refusal := s.mayHold(aid); refusal != nil {
+		refuse(refusal.Error())
 		return
 	}
 	// Backup-only device stores opaque ciphertext — never unwraps BEK.
-	path, err := s.backupService().ReceiveArchive(req.IdentityAID, raw)
+	path, err := s.backupService().ReceiveArchiveFrom(aid, max(r.ContentLength, 0)/4*3, archive)
 	if err != nil {
 		// A refusal is not a failure, and the difference has to survive the
 		// trip. The pushing agent shows this to somebody, and "this machine is
@@ -478,8 +463,12 @@ func (s *CoreServer) handleBackupReceive(w http.ResponseWriter, r *http.Request)
 		// until a person changes something.
 		var refused *backup.RefusedToHold
 		if errors.As(err, &refused) {
-			writeError(w, http.StatusConflict, "This machine will not hold that",
-				refused.Reason)
+			refuse(refused.Reason)
+			return
+		}
+		var notWhole *backup.PushNotReadable
+		if errors.As(err, &notWhole) {
+			writeError(w, http.StatusBadRequest, "Invalid archive", err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "Store failed", err.Error())
