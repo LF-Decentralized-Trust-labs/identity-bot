@@ -6,6 +6,7 @@ import {
   parseRfc3339Exact,
   verifyCanonical,
 } from "./canonical.js";
+import { CHALLENGE_ENDED, EXPIRY_SKEW_MS, challengeEnd } from "./challenge-nonce.js";
 import { NO_KEY_RESOLVER, type KeyResolver } from "./resolver.js";
 import { requiredScoreRefusal } from "./required-score.js";
 import type { LoginAssertion, VerifyAssertionOptions, VerifyAssertionResult } from "./types.js";
@@ -156,6 +157,15 @@ export async function verifyLoginAssertion(
   }
   if (assertion.nonce !== opts.expectedNonce) {
     return { valid: false, reason: "nonce mismatch" };
+  }
+  if (opts.skipDtCheck !== true) {
+    const mustEndAfter = (opts.nowMs ?? Date.now()) - EXPIRY_SKEW_MS;
+    if (opts.challengeExpiry !== undefined) {
+      const end = parseRfc3339(opts.challengeExpiry);
+      if (Number.isNaN(end)) return { valid: false, reason: "bad challengeExpiry" };
+      if (end < mustEndAfter) return { valid: false, reason: CHALLENGE_ENDED };
+    }
+    if ((challengeEnd(opts.expectedNonce) ?? Infinity) < mustEndAfter) return { valid: false, reason: CHALLENGE_ENDED };
   }
   if (assertion.audience !== opts.expectedAudience) {
     return { valid: false, reason: "audience mismatch" };

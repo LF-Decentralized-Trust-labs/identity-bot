@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import '../crypto/keys.dart';
 import '../crypto/owner_signature.dart';
 import 'key_math.dart';
+import 'signs_before_it_sends.dart';
+import 'the_core_is_settled.dart';
 import 'the_event_this_device_expects.dart';
 import 'the_identity_this_device_holds.dart';
 import 'the_key_events_this_device_makes.dart';
@@ -39,6 +41,10 @@ import 'the_owner_at_this_computer.dart';
 /// whose log has moved past it answers `401 stale_key_state`; the client then
 /// calls [onStaleKeyState], reads the key again and sends the request once
 /// more, signed with the key that reading gives. It never guesses a key.
+///
+/// A request is for the identity that was open when it was made. Once that one
+/// has logged out or another was opened, it is refused
+/// ([ThisMachineCouldNotSign]) and not sent, at the first try and at the second.
 class OwnerSigningClient extends http.BaseClient {
   OwnerSigningClient({
     required this.agentOrigin,
@@ -123,8 +129,17 @@ class OwnerSigningClient extends http.BaseClient {
       return _inner.send(request);
     }
 
-    final first = await _signAndSend(request);
-    if (first == null) return _inner.send(request);
+    final whose = TheCoreIsSettled.whose;
+    return TheCoreIsSettled.askingFor(whose, () => _sendFor(whose, request));
+  }
+
+  Future<http.StreamedResponse> _sendFor(
+      Object? whose, http.Request request) async {
+    final first = await _signAndSend(request, whose);
+    if (first == null) {
+      refuseToSignUnlessStillOpen(whose, request.url);
+      return _inner.send(request);
+    }
     final stale = onStaleKeyState;
     if (ownerKey == null || stale == null || first.response.statusCode != 401) {
       return first.response;
@@ -145,7 +160,8 @@ class OwnerSigningClient extends http.BaseClient {
     // next reading of the key goes to the witnesses, and the request goes
     // once more only if that reading puts a different key in force.
     await stale();
-    return (await _signAndSend(request, notUnder: first.place))?.response ??
+    return (await _signAndSend(request, whose, notUnder: first.place))
+            ?.response ??
         again();
   }
 
@@ -163,8 +179,9 @@ class OwnerSigningClient extends http.BaseClient {
   /// available, or where the key is the one put in force at [notUnder]: a
   /// request is never sent twice under the same key.
   Future<({http.StreamedResponse response, Place? place})?> _signAndSend(
-      http.Request request,
+      http.Request request, Object? whose,
       {Place? notUnder}) async {
+    refuseToSignUnlessStillOpen(whose, request.url);
     final read = ownerKey;
     Uint8List? seed;
     Place? place;
@@ -217,6 +234,7 @@ class OwnerSigningClient extends http.BaseClient {
           '${place.sn.toRadixString(16)}.${place.digest}';
     }
 
+    refuseToSignUnlessStillOpen(whose, request.url);
     return (response: await _inner.send(signed), place: place);
   }
 

@@ -115,6 +115,9 @@ class EventService {
     try {
       _channel?.sink.close();
       _channel = connectToTheAgent(uri);
+      // Its failure also ends the stream listened to below, which is where it is
+      // dealt with.
+      _channel!.ready.ignore();
 
       _channel!.stream.listen(
         (data) {

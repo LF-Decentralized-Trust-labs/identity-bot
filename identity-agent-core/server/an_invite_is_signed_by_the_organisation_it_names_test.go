@@ -31,6 +31,8 @@ type anInvitingPlace struct {
 	*httptest.Server
 	asks    map[string][]byte
 	redeems int
+	// takes, where it is set, answers the redeems; otherwise each is only counted.
+	takes http.Handler
 }
 
 func anInvitingPlaceServing(t *testing.T, logs ...*CoreServer) *anInvitingPlace {
@@ -54,7 +56,12 @@ func anInvitingPlaceServing(t *testing.T, logs ...*CoreServer) *anInvitingPlace 
 		}
 		http.NotFound(w, req)
 	})
-	redeem := func(w http.ResponseWriter, _ *http.Request) { place.redeems++ }
+	redeem := func(w http.ResponseWriter, req *http.Request) {
+		place.redeems++
+		if place.takes != nil {
+			place.takes.ServeHTTP(w, req)
+		}
+	}
 	r.Post("/api/employees/invites/{token}/redeem", redeem)
 	r.Post("/api/signer/invites/{token}/redeem", redeem)
 	place.Server = httptest.NewServer(r)

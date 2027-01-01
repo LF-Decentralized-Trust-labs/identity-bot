@@ -55,7 +55,7 @@ func (s *CoreServer) ownerPostQuantumKey(authority *OwnerAuthority) (string, int
 	}
 	keys, err := s.ownKeysInForce(authority.AID)
 	if err != nil {
-		return "", 0, fmt.Errorf("the owner's key state cannot be read, so whether it is at stage two is unknown: %w", err)
+		return "", 0, aGrantNotRead{fmt.Errorf("the owner's key state cannot be read, so whether it is at stage two is unknown: %w", err), err}
 	}
 	if len(keys) == 0 {
 		// An identity with no key event is not one this machine can hold a

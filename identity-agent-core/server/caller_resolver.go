@@ -86,16 +86,19 @@ func clampWhy(v string) string {
 		}
 		return r
 	}, v)
-	// Cut on a character boundary: cut inside a multi-byte character, the
-	// value would end in a byte that is not UTF-8.
-	if len(v) > maxWhyLen {
-		cut := maxWhyLen
-		for cut > 0 && !utf8.RuneStart(v[cut]) {
-			cut--
-		}
-		return v[:cut]
+	return cutBetweenCharacters(v, maxWhyLen)
+}
+
+// cutBetweenCharacters is v up to most bytes. Cut inside a multi-byte
+// character, the value would end in a byte that is not UTF-8.
+func cutBetweenCharacters(v string, most int) string {
+	if len(v) <= most {
+		return v
 	}
-	return v
+	for most > 0 && !utf8.RuneStart(v[most]) {
+		most--
+	}
+	return v[:most]
 }
 
 // MOVED HERE 2026-08-31, from mcp_tokens.go. It is the default resolver for

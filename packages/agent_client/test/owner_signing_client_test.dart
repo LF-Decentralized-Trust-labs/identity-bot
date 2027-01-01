@@ -3,7 +3,10 @@ import 'dart:typed_data';
 
 import 'package:agent_client/crypto/owner_signature.dart';
 import 'package:agent_client/services/owner_signing_client.dart';
+import 'package:agent_client/services/signs_before_it_sends.dart';
+import 'package:agent_client/services/the_core_is_settled.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 /// Records what it was asked to send, and answers nothing interesting.
@@ -182,6 +185,68 @@ void main() {
       final second = recorder.last!.headers[OwnerSignature.sigHeader];
 
       expect(first, isNot(second));
+    });
+  });
+
+  group('a request of an identity that is no longer open', () {
+    setUp(TheCoreIsSettled.reset);
+
+    Future<void> anotherOpens() =>
+        TheCoreIsSettled.toAnotherIdentity(() async {});
+
+    for (final held in [true, false]) {
+      test('is not sent once its key ${held ? 'is' : 'could not be'} read',
+          () async {
+        final recorder = _Recorder();
+        final client = OwnerSigningClient(
+          agentOrigin: agent,
+          ownerSeed: () async {
+            await anotherOpens();
+            return held ? seedOf(1) : null;
+          },
+          inner: recorder,
+        );
+        await expectLater(client.post(Uri.parse('$agent/api/x'), body: 'x'),
+            throwsA(isA<ThisMachineCouldNotSign>()));
+        expect(recorder.last, isNull);
+      });
+    }
+
+    test('is not sent a second time, and no key is read for it', () async {
+      var sent = 0;
+      var read = 0;
+      final client = OwnerSigningClient(
+        agentOrigin: agent,
+        ownerKey: () async =>
+            (seed: seedOf(1), establishment: (sn: read++, digest: 'E')),
+        onStaleKeyState: anotherOpens,
+        inner: MockClient((_) async {
+          sent++;
+          return http.Response('{"error":"stale_key_state"}', 401);
+        }),
+      );
+      await expectLater(client.post(Uri.parse('$agent/api/x'), body: 'x'),
+          throwsA(isA<ThisMachineCouldNotSign>()));
+      expect(sent, 1);
+      expect(read, 1);
+    });
+
+    test('has everything its key is read with asked for that identity too',
+        () async {
+      final whose = TheCoreIsSettled.whose;
+      Object? asked;
+      final client = OwnerSigningClient(
+        agentOrigin: agent,
+        ownerSeed: () async {
+          await anotherOpens();
+          asked = TheCoreIsSettled.whose;
+          return seedOf(1);
+        },
+        inner: _Recorder(),
+      );
+      await expectLater(client.get(Uri.parse('$agent/api/x')),
+          throwsA(isA<ThisMachineCouldNotSign>()));
+      expect(asked, same(whose));
     });
   });
 }

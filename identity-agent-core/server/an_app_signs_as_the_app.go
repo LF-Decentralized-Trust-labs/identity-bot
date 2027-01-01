@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -152,7 +153,7 @@ func (s *CoreServer) appActsAsTheApp(w http.ResponseWriter, r *http.Request, pat
 		}
 		if errors.As(err, &refused) {
 			denyAuthorizationBecause(w, refused.code, refused.message)
-		} else if !refuseTheBody(w, err) {
+		} else if !refuseTheBody(w, err) && !refuseWhatCouldNotBeRead(w, err) {
 			denyAuthorization(w, err.Error())
 		}
 		return true
@@ -188,14 +189,33 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 	if err != nil {
 		return none, err
 	}
-	if waits {
-		if body, attrs = s.appBodyOf(strings.TrimSpace(r.Header.Get(agentbody.HeaderHost))); body == nil {
-			return none, endedMeanwhile(errors.New("this machine key is no longer the body of any app"))
+	// Something kept here that says whether this app may ask could not be read.
+	// That is told to the app whose key signed, and to nobody else: anybody can
+	// name a machine key, and gets otherwise, the refusal they always got.
+	unread := func(why, otherwise error) error {
+		if s.theAppsKeySigned(r, payload, attrs) {
+			return aGrantNotRead{why, why}
 		}
+		return otherwise
+	}
+	if waits {
+		now, nowAttrs, err := s.appBodyOfOrWhyNot(strings.TrimSpace(r.Header.Get(agentbody.HeaderHost)))
+		if now == nil {
+			ended := endedMeanwhile(errors.New("this machine key is no longer the body of any app"))
+			if err != nil {
+				return none, unread(fmt.Errorf("the credentials this Identity Agent keeps could not be read: %w", err), ended)
+			}
+			return none, ended
+		}
+		body, attrs = now, nowAttrs
 	}
 
 	appAID := body.HolderAID
-	asset, ok := s.theAppAsset(appAID)
+	asset, ok, err := s.theAppAsset(appAID)
+	if err != nil {
+		return none, unread(fmt.Errorf("the apps of this Identity Agent could not be read: %w", err),
+			errors.New("this machine key is the body of no app of this Identity Agent"))
+	}
 	if !ok {
 		return none, errors.New("this machine key is the body of no app of this Identity Agent")
 	}
@@ -206,13 +226,20 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 	// Only the newest grant counts: if it is revoked the app holds none, and an
 	// older one that was never revoked does not come back. One never issued
 	// never counted, withdrawn or not.
-	held := s.credentialsOfAnyHeldBy(appAID, []string{schemas.AppGrant.Schema.SAID}, s.OwnerRootAID(), false)
+	held, err := s.credentialsOfAnyHeldByOrWhyNot(appAID, []string{schemas.AppGrant.Schema.SAID}, s.OwnerRootAID(), false)
+	if err != nil {
+		return none, unread(fmt.Errorf("this app's grant could not be read: %w", err),
+			errors.New("this app holds no App Grant in force, so it may ask for nothing"))
+	}
 	for i := range held {
 		if s.wasNeverIssued(held[i], nil) {
 			continue
 		}
 		if a := credentialAttributes(&held[i]); a != nil && s.isInForce(held[i]) {
 			grant, grantAttrs = &held[i], a
+		} else if s.itsLogIsUnread(held[i]) {
+			return none, unread(errors.New("whether this app's grant still stands could not be read"),
+				errors.New("this app holds no App Grant in force, so it may ask for nothing"))
 		}
 		break
 	}
@@ -278,17 +305,10 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 	}
 
 	verkey, _ := attrs["verkey"].(string)
-	until := func(a map[string]interface{}) string { u, _ := a["valid_until"].(string); return u }
-	_, err = apprequest.Check(apprequest.Request{
-		Method: r.Method, Target: r.URL.RequestURI(), Body: payload,
-		Host: r.Header.Get(agentbody.HeaderHost), For: r.Header.Get(agentbody.HeaderFor),
-		Timestamp: r.Header.Get(agentbody.HeaderTimestamp), Nonce: r.Header.Get(agentbody.HeaderNonce),
-		Signature: r.Header.Get(agentbody.HeaderSignature), WorkItem: r.Header.Get(agentbody.HeaderWorkItem),
-		Reason: r.Header.Get(agentbody.HeaderReason), Session: r.Header.Get(agentbody.HeaderSession),
-	}, apprequest.Admission{
+	_, err = apprequest.Check(asTheAppSentIt(r, payload), apprequest.Admission{
 		IdentityAgent: s.thisIdentityAgentsIdentifier(), Now: time.Now(),
-		BodyHost: hostOf(attrs), BodyVerkey: verkey, BodyValidUntil: until(attrs),
-		GrantCapabilities: caps, GrantValidUntil: until(grantAttrs), CapabilityTheRouteNeeds: appRoute.Capability,
+		BodyHost: hostOf(attrs), BodyVerkey: verkey, BodyValidUntil: validUntilOf(attrs),
+		GrantCapabilities: caps, GrantValidUntil: validUntilOf(grantAttrs), CapabilityTheRouteNeeds: appRoute.Capability,
 		GrantConstraints: limits, RouteArguments: given,
 	})
 	if err != nil {
@@ -315,44 +335,96 @@ func (s *CoreServer) theAppBehind(r *http.Request, pattern string, params map[st
 
 func hostOf(attrs map[string]interface{}) string { h, _ := attrs["host"].(string); return h }
 
+func validUntilOf(attrs map[string]interface{}) string {
+	u, _ := attrs["valid_until"].(string)
+	return u
+}
+
+// asTheAppSentIt is r, whose body is payload, as apprequest reads it.
+func asTheAppSentIt(r *http.Request, payload []byte) apprequest.Request {
+	return apprequest.Request{
+		Method: r.Method, Target: r.URL.RequestURI(), Body: payload,
+		Host: r.Header.Get(agentbody.HeaderHost), For: r.Header.Get(agentbody.HeaderFor),
+		Timestamp: r.Header.Get(agentbody.HeaderTimestamp), Nonce: r.Header.Get(agentbody.HeaderNonce),
+		Signature: r.Header.Get(agentbody.HeaderSignature), WorkItem: r.Header.Get(agentbody.HeaderWorkItem),
+		Reason: r.Header.Get(agentbody.HeaderReason), Session: r.Header.Get(agentbody.HeaderSession),
+	}
+}
+
+// theAppsKeySigned is whether the key the App Body attrs names signed r for
+// this Identity Agent, now. It admits nothing: it decides only whether a
+// refusal may say that something here could not be read.
+func (s *CoreServer) theAppsKeySigned(r *http.Request, payload []byte, attrs map[string]interface{}) bool {
+	verkey, _ := attrs["verkey"].(string)
+	_, err := apprequest.Check(asTheAppSentIt(r, payload), apprequest.Admission{
+		IdentityAgent: s.thisIdentityAgentsIdentifier(), Now: time.Now(),
+		BodyHost: hostOf(attrs), BodyVerkey: verkey, BodyValidUntil: validUntilOf(attrs),
+		// What the app may do is not the question here.
+		GrantCapabilities: []string{""},
+	})
+	return err == nil
+}
+
 // appBodyOf is the App Body credential in force that names host, and what it
 // says. Nil when none does, which is what an AI agent's body or an unknown key
 // looks like here.
 func (s *CoreServer) appBodyOf(hostID string) (*store.CredentialRecord, map[string]interface{}) {
+	body, attrs, _ := s.appBodyOfOrWhyNot(hostID)
+	return body, attrs
+}
+
+// appBodyOfOrWhyNot is appBodyOf for a caller that must tell "none does" from
+// "the credentials could not be read".
+func (s *CoreServer) appBodyOfOrWhyNot(hostID string) (*store.CredentialRecord, map[string]interface{}, error) {
 	if s.DataStore == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	creds, err := s.DataStore.GetCredentials()
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
+	var notRead error
 	for i := range creds {
 		c := &creds[i]
 		if c.SchemaSAID != schemas.AppBody.Schema.SAID || !isUsableStatus(c.Status) || c.IssuerAID != s.OwnerRootAID() {
 			continue
 		}
-		if a := credentialAttributes(c); a != nil && hostOf(a) == hostID && s.isInForce(*c) {
-			return c, a
+		a := credentialAttributes(c)
+		if a == nil || hostOf(a) != hostID {
+			continue
+		}
+		if s.isInForce(*c) {
+			return c, a, nil
+		}
+		if s.itsLogIsUnread(*c) {
+			notRead = errors.New("whether this machine key still stands could not be read")
 		}
 	}
-	return nil, nil
+	return nil, nil, notRead
 }
 
-// theAppAsset is the id of the app asset whose identifier is aid.
-func (s *CoreServer) theAppAsset(aid string) (string, bool) {
+// itsLogIsUnread reports whether c would be in force by its record, and the logs
+// that show whether it is could not be read.
+func (s *CoreServer) itsLogIsUnread(c store.CredentialRecord) bool {
+	return isUsableStatus(c.Status) && countsByItsLogs(c) && s.whatTheLogsShow(c, nil).unread()
+}
+
+// theAppAsset is the id of the app asset whose identifier is aid. An error
+// says that the assets could not be read.
+func (s *CoreServer) theAppAsset(aid string) (string, bool, error) {
 	if s.assetHandler == nil || aid == "" {
-		return "", false
+		return "", false, nil
 	}
 	assets, err := s.assetHandler.Store.ListAssets()
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	for _, a := range assets {
 		if a.AssetType == "app" && a.PairwiseAID == aid && !a.ApprovalPending {
-			return a.ID, true
+			return a.ID, true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 // credentialAttributes is the attribute block a stored credential carries, or nil.

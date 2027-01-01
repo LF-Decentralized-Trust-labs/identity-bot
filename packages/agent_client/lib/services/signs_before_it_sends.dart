@@ -19,6 +19,10 @@ import 'the_owner_at_this_computer.dart';
 /// unsigned, because the far end can only answer an unsigned request with a
 /// refusal that blames the person.
 ///
+/// It is signed by the identity it was made for or not at all: once that one has
+/// logged out or another was opened, the request is refused, also where that
+/// happens between the signing and the sending.
+///
 /// Requests to anywhere else pass through untouched: the same client resolves
 /// other people's discovery records and talks to relays and witnesses, and
 /// attaching an identifier to those would hand it to every stranger.
@@ -51,13 +55,16 @@ abstract class SignsBeforeItSends extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (!_isTheOrigin(request.url)) return inner.send(request);
 
-    await _untilTheCoreIsSettled(request.url);
+    final whose = TheCoreIsSettled.whose;
+    await _untilTheCoreIsSettled(whose, request.url);
 
     // A streamed or multipart body is read once, here, into the bytes that are
     // both signed and sent: passing it through would be an unsigned request.
     final plain = await theWholeOf(request);
 
-    final proof = await headersFor(plain);
+    final proof =
+        await TheCoreIsSettled.askingFor(whose, () => headersFor(plain));
+    refuseToSignUnlessStillOpen(whose, request.url);
     final signed = aCopyOf(plain);
     signed.headers.addAll(proof);
     return inner.send(signed);
@@ -66,13 +73,15 @@ abstract class SignsBeforeItSends extends http.BaseClient {
   /// Holds the request while this app is starting its core or switching
   /// profile. Refuses, rather than sends, if it never settles or the start did
   /// not work.
-  Future<void> _untilTheCoreIsSettled(Uri url) async {
+  Future<void> _untilTheCoreIsSettled(Object? whose, Uri url) async {
+    refuseToSignUnlessStillOpen(whose, url);
     try {
       await TheCoreIsSettled.untilSettled().timeout(waitAtMost);
     } on TimeoutException {
       throw ThisMachineCouldNotSign(
           'this app is still starting up, try again in a moment', url);
     }
+    refuseToSignUnlessStillOpen(whose, url);
     // A core inside this app that could not be brought back once may be now.
     if (!TheCoreIsSettled.worked && !TheCoreIsSettled.isRunningThis) {
       await TheCoreInThisApp.bringItBackIfAway();
@@ -150,6 +159,17 @@ abstract class SignsBeforeItSends extends http.BaseClient {
   void close() {
     if (_ownsInner) inner.close();
     super.close();
+  }
+}
+
+/// Throws where [whose] ([TheCoreIsSettled.whose]) is no longer the open
+/// identity: a request made for it is neither signed nor sent.
+void refuseToSignUnlessStillOpen(Object? whose, Uri url) {
+  if (!TheCoreIsSettled.isStillOpen(whose)) {
+    throw ThisMachineCouldNotSign(
+        'another identity was opened on this device, or this one was logged '
+        'out, before it was signed and sent',
+        url);
   }
 }
 

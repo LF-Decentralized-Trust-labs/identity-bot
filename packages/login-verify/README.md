@@ -28,6 +28,7 @@ import { verifyLoginAssertion, keyFromIdentityAgent } from "@identity-agent/logi
 const result = await verifyLoginAssertion(assertion, {
   expectedAudience: "https://your-site.example",
   expectedNonce: nonceYouIssued,
+  challengeExpiry: expiryOfThatChallenge,
   expectedSiteAid: yourSitesIdentifier,
   // Checks the key log the assertion carries, by asking your organisation's
   // Identity Agent (over https).
@@ -102,6 +103,17 @@ to what the challenge it made required. Where another process, or one started
 since, checks the answer, give `verifyAssertion` the same request as
 `requestedScore`, as you give it to `verifyLoginAssertion` and
 `checkSignInInPage`.
+
+An answer that comes more than 30 seconds after its challenge ended is refused
+("this sign-in has expired"). Give the challenge's `expiry` as `challengeExpiry`,
+as above. The challenge is the JSON at the `qr_url` (or `relay_or_qr_url`) your
+Identity Agent answers with; read its `nonce` and `expiry` on your server. The nonce
+of a challenge your Identity Agent made does not say when it ends, so without
+`challengeExpiry` a late answer to it is accepted. A nonce from `createChallenge`
+does say (five minutes, or `challengeTtlSeconds`), and is held to it in any
+process and after a restart. The default session store forgets a sign-in,
+answered or not, once another one starts more than ten minutes after its
+challenge ended: keep the session you give the person in a store of your own.
 
 `maxSkewSeconds` is a whole number of seconds: left out (undefined), zero or
 less means the default of 300, more than 3600 is narrowed to 3600, and

@@ -12,6 +12,7 @@ import 'package:agent_client/services/the_core_in_this_app.dart';
 import 'package:agent_client/services/the_core_is_settled.dart';
 import 'package:agent_client/services/the_owner_at_this_computer.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:test/test.dart';
 
@@ -157,15 +158,17 @@ void main() {
   test('a request made of one identity is not delivered to the one opened '
       'while it waited', () async {
     await core.suspend();
+    late Future<String> opened;
     core.beforeStart = () async {
       core.beforeStart = null;
       // The person opens another identity while this is being brought back.
-      unawaited(TheCoreIsSettled.during(IdentityProfiles.beginANewOne));
+      opened = TheCoreIsSettled.during(IdentityProfiles.beginANewOne);
     };
     await expectLater(
         ProvingThisComputer.shared.post(at('/api/backup/export')),
         throwsA(isA<TheCoreInThisAppDidNotAnswer>()
             .having((e) => '$e', 'words', contains('Another identity'))));
+    await opened;
     expect(core.asked, isEmpty);
     expect(await ProfileScope.activeId(), isNot(profile));
   });
@@ -190,6 +193,15 @@ void main() {
     expect(core.asked, isEmpty);
   });
 
+  // Stopping a core that runs takes a moment, in which it still answers. Where
+  // none runs yet there is nothing to wait for.
+  void stopSlowly() => IdentityProfiles.coreStopper = () async {
+        if (await core.isHealthy()) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        await core.stopCore();
+      };
+
   test('a core being brought back when its identity is logged out does not '
       'answer afterwards', () async {
     await core.suspend();
@@ -203,6 +215,7 @@ void main() {
     final refused = expectLater(
         ProvingThisComputer.shared.get(at('/api/profile')),
         throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+    stopSlowly();
     await starting.future;
     final out = IdentityProfiles.lockTheOpenOne();
     await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -210,8 +223,86 @@ void main() {
     await out;
     expect(await core.isHealthy(), isFalse);
     await refused;
+    await expectLater(ProvingThisComputer.shared.get(at('/api/afterwards')),
+        throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
     expect(await core.isHealthy(), isFalse);
     expect(core.asked, isEmpty);
+  });
+
+  // Each way a core is started, besides being brought back.
+  for (final (how, start) in <(String, Future<void> Function(String other))>[
+    ('at launch', (_) => IdentityProfiles.startTheActiveOne()),
+    ('for a new identity', (_) => IdentityProfiles.beginANewOne()),
+    ('for another identity', IdentityProfiles.switchTo),
+  ]) {
+    // The caller may hold the requests around the start, or leave that to it.
+    for (final held in [true, false]) {
+      test(
+          'a core being started $how${held ? '' : ', with nothing around it '
+              'holding the requests,'} when the open identity is logged out '
+          'does not answer afterwards', () async {
+        final other = await IdentityProfiles.beginANewOne();
+        await IdentityProfiles.switchTo(profile);
+        await core.stopCore();
+        core.asked.clear();
+        // What a start asks of its own core must not wait for the log-out,
+        // which waits for the start.
+        IdentityProfiles.pointThisAppAtTheOpenProfilesAgent = () async {
+          await ProvingThisComputer.shared
+              .get(at('/api/controller/front-end-for'));
+        };
+        final starting = Completer<void>();
+        final mayStart = Completer<void>();
+        core.beforeStart = () {
+          core.beforeStart = null;
+          starting.complete();
+          return mayStart.future;
+        };
+        final started =
+            held ? TheCoreIsSettled.during(() => start(other)) : start(other);
+        await starting.future;
+        final refused = expectLater(
+            ProvingThisComputer.shared.get(at('/api/profile')),
+            throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+        stopSlowly();
+        final out = IdentityProfiles.lockTheOpenOne();
+        // Its marks are written, however long that takes on a busy machine. Then
+        // time for a log-out that does not wait to end too early.
+        for (final id in await ProfileScope.knownIds()) {
+          while (!await IdentityProfiles.isLocked(id)) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+        }
+        await Future.any(
+            [out, Future<void>.delayed(const Duration(milliseconds: 100))]);
+        mayStart.complete();
+        await Future.wait([started, out]).timeout(const Duration(seconds: 10));
+
+        expect(await IdentityProfiles.activeIsLocked(), isTrue);
+        expect(await core.isHealthy(), isFalse);
+        await refused;
+        await expectLater(ProvingThisComputer.shared.get(at('/api/afterwards')),
+            throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+        expect(core.asked, ['GET /api/controller/front-end-for ']);
+      });
+    }
+  }
+
+  test('a log-out behind a switch that never ends says that it did not stop '
+      'the core', () async {
+    final other = await IdentityProfiles.beginANewOne();
+    final before = IdentityProfiles.aStartMayTake;
+    IdentityProfiles.aStartMayTake = const Duration(milliseconds: 200);
+    addTearDown(() {
+      IdentityProfiles.aStartMayTake = before;
+      IdentityProfiles.forgetWhatIsQueuedForTest();
+    });
+    core.beforeStart = () => Completer<void>().future;
+    unawaited(IdentityProfiles.switchTo(other));
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await expectLater(IdentityProfiles.lockTheOpenOne(),
+        throwsA(isA<TheCoreDidNotStop>()));
+    expect(await IdentityProfiles.activeIsLocked(), isTrue);
   });
 
   test('asked to run it with nothing holding the requests, it does not wait '
@@ -259,6 +350,48 @@ void main() {
     expect(pointed, 1);
     client.close();
   });
+
+  test('a start that worked at the second try counts as one that worked',
+      () async {
+    await core.suspend();
+    core.cannotStart = true;
+    await TheCoreIsSettled.during(() async {
+      await expectLater(
+          IdentityProfiles.ensureActiveOneRunning(), throwsException);
+      core.cannotStart = false;
+      await IdentityProfiles.ensureActiveOneRunning();
+    });
+    expect(TheCoreIsSettled.worked, isTrue);
+  });
+
+  test('a start that failed still counts where whoever asked for it goes on',
+      () async {
+    await core.suspend();
+    core.cannotStart = true;
+    await TheCoreIsSettled.during(() async {
+      await expectLater(
+          IdentityProfiles.ensureActiveOneRunning(), throwsException);
+    });
+    expect(TheCoreIsSettled.worked, isFalse);
+  });
+
+  for (final works in [true, false]) {
+    test(
+        'a start for an identity that is no longer open says nothing about the '
+        'next one, which ${works ? 'started' : 'did not'}', () async {
+      final mayEnd = Completer<void>();
+      final earlier = TheCoreIsSettled.during(() async {
+        await mayEnd.future;
+        if (works) throw StateError('given up');
+      }).then<void>((_) {}, onError: (_) {});
+      await TheCoreIsSettled.toAnotherIdentity(() async {}, () async {
+        if (!works) throw StateError('it did not start');
+      }).then<void>((_) {}, onError: (_) {});
+      mayEnd.complete();
+      await earlier;
+      expect(TheCoreIsSettled.worked, works);
+    });
+  }
 
   test('a locked identity is not started by a request', () async {
     await core.suspend();
@@ -308,15 +441,86 @@ void main() {
     expect(await inside, isTrue);
     expect(await after, isFalse);
   });
+
+  test('what is left running by a request made for one identity asks for the '
+      'one that is open', () async {
+    final goOn = Completer<void>();
+    late Future<Object?> after;
+    await TheCoreIsSettled.askingFor(TheCoreIsSettled.whose, () async {
+      after = goOn.future.then((_) => TheCoreIsSettled.whose);
+    });
+    await TheCoreIsSettled.toAnotherIdentity(() async {});
+    goOn.complete();
+    expect(TheCoreIsSettled.isStillOpen(await after), isTrue);
+  });
+
+  test('a request signed for an identity that logged out before it was sent is '
+      'not sent', () async {
+    final sent = <Uri>[];
+    final client = _Signs('https://agent.example.test',
+        sign: () => TheCoreIsSettled.toAnotherIdentity(() async {}),
+        inner: MockClient((r) async {
+          sent.add(r.url);
+          return http.Response('{}', 200);
+        }));
+    await expectLater(client.get(Uri.parse('https://agent.example.test/x')),
+        throwsA(isA<ThisMachineCouldNotSign>()));
+    expect(sent, isEmpty);
+  });
+
+  test('of two switches at once, the one that is not open says so', () async {
+    Future<Object?> open(String id) => IdentityProfiles.switchTo(id)
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    final said =
+        await Future.wait([open('aaaaaaaaaaaa'), open('bbbbbbbbbbbb')]);
+    expect(await ProfileScope.activeId(), 'bbbbbbbbbbbb');
+    expect(said, [isA<AnotherWasOpenedMeanwhile>(), isNull]);
+    // The person is told that, and not that something did not answer.
+    expect(IdentityProfiles.couldNotOpenBecause(said.first!),
+        contains('Another identity was opened'));
+  });
+
+  test('an opening that another one overtook leaves the core of that one '
+      'running', () async {
+    var stops = 0;
+    IdentityProfiles.coreStopper = () {
+      stops++;
+      return core.stopCore();
+    };
+    final starting = Completer<void>();
+    final mayStart = Completer<void>();
+    core.beforeStart = () {
+      core.beforeStart = null;
+      starting.complete();
+      return mayStart.future;
+    };
+    final overtaken = expectLater(
+        IdentityProfiles.openAfterAuthenticating('aaaaaaaaaaaa'),
+        throwsA(isA<AnotherWasOpenedMeanwhile>()));
+    await starting.future;
+    final other = IdentityProfiles.switchTo('bbbbbbbbbbbb');
+    while (await ProfileScope.activeId() != 'bbbbbbbbbbbb') {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    mayStart.complete();
+    await other;
+    await overtaken;
+    expect(await core.isHealthy(), isTrue);
+    expect(stops, 2, reason: 'once for each opening, before it started');
+  });
 }
 
-/// Says that it was asked to sign, and sends nothing.
+/// Signs with [sign], or says that it was asked to and sends nothing.
 class _Signs extends SignsBeforeItSends {
-  _Signs(String origin)
+  _Signs(String origin, {this.sign, super.inner})
       : super(signedOrigin: origin, waitAtMost: const Duration(seconds: 5));
+  final Future<void> Function()? sign;
   @override
-  Future<Map<String, String>> headersFor(http.Request request) async =>
-      throw StateError('asked to sign');
+  Future<Map<String, String>> headersFor(http.Request request) async {
+    if (sign == null) throw StateError('asked to sign');
+    await sign!();
+    return {'signature': 'x'};
+  }
 }
 
 /// Stands in for the core linked into a phone app: a real server on a real

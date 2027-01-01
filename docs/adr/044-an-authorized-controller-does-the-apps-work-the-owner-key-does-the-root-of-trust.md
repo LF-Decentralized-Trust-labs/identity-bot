@@ -8,6 +8,7 @@
 **Amended:** 2026-12-13 — A machine is admitted only once the key log kept here holds what the identity's witnesses hold (see the paragraph before "Consequences")
 **Amended:** 2026-12-22 — A machine's removal is sent until every witness holds it, and the owner is told how many do (the last paragraph before "Limits")
 **Amended:** 2026-12-26 — The owner's list says when each machine was last seen, and whether it calls itself a laptop or a desktop; neither decides anything (the last section before "Consequences")
+**Amended:** 2026-12-30 — Where a borrowed machine ended its own grant, the device that holds the key is told so when it is asked to withdraw it (see "Decision", what the device is asked)
 **Relates to:** ADR-042 (How an agent is reached, and who may manage it), ADR-038 (Who claims a machine is not who owns what it founds), ADR-027 (Hardware-gated signing-key custody)
 
 ## Context
@@ -138,18 +139,21 @@ kept here, whose anchor the key log does not hold, is the one the device is aske
 credential is revoked once, by one event. A grant is listed as `not_asked` until the device
 has been asked, and the Activity list says once for each grant, by its kind and name, that it
 was, or that it could not be. The device is asked for one thing at a time, and one function
-(`askNext`) chooses the next: first what only the owner asks for, removals and then new
-machines, after that everything a machine in force can ask for too, and within each of these
+(`askNext`) chooses the next: first the grants of machines that are gone, removed by the owner or,
+for a machine approved only for a while, ended by itself (ADR-050); then new machines, which only
+the owner asks for; after that everything a machine in force can ask for too, and within each of these
 first come, first served. What is before the device stays there until it is answered or its
 time is over, and what can't be asked for now is passed over and kept. So a removal left
 unanswered holds up a new machine until the owner says yes or no. A removal stays the owner's
 when it expires, when a place in the key log fills and when the key changes; after a refusal
 it is theirs again once they ask again, and not when a machine does. The withdrawal of a
-machine's grant that has no mark of who asked, as an earlier version kept it, is the owner's
+machine's grant that has no mark of who asked, as an earlier version kept it, is treated as the owner's
 where the machine is no longer here under that grant. A withdrawal's request names the grant
 from its credential (kind, name, a machine's key or what may be done, and when it was issued;
 names and capabilities quoted, and cut where they are long), and says that it is the Identity
-Agent's word that it was removed. One the device refuses, which may be
+Agent's word that it was removed. Where the machine ended its own grant, the request says that
+instead, and does not tell the owner to refuse what they did not do. Only a request signed by that
+machine, to end its own grant, leads to those words. One the device refuses, which may be
 the owner's choice, is not, and the grant is listed, in the waiting list and the log
 check, as removed but still authorised in the published record, with the way to ask
 again. Nothing already asked of the device, or already done, is asked of it again: a
@@ -278,12 +282,17 @@ record of the credential are copies of that answer on its disk, and a disk can h
 earlier state than the key log has reached, as when a snapshot of it is put back. So,
 before a machine's request is admitted:
 
-- The key log kept here must hold everything the identity's witnesses hold of it. On the
-  first request a machine proves it signed after each start, the Identity Agent reads what
-  its witnesses hold beyond its own log, as a restore reads it (ADR-061 sections 9 and 10),
-  and it reads it again on each tick once the last check is five minutes old. A check
+- The key log kept here must hold everything the identity's witnesses hold of it. After
+  each start the Identity Agent reads what its witnesses hold beyond its own log, as a
+  restore reads it (ADR-061 sections 9 and 10): on its first tick where a machine is listed
+  (or the file of machines cannot be read), or sooner, on the first request a machine
+  proves it signed or when an add-on asks. It reads it again on each tick once the last
+  check is five minutes old, and where a check failed, on the next tick while a machine is
+  listed (or the file of machines cannot be read). A check
   stands for ten minutes: after that a machine is admitted only once it has been made
-  again, and a check that fails admits no machine until one succeeds. Interactions beyond
+  again, and a check that fails admits no machine until one succeeds. An add-on that keeps
+  something for a machine asks the same question first (`addon.Host.KeyLogIsLevel`), and
+  holds it back while the answer is not known. Interactions beyond
   are verified after the log kept here and taken up as an interaction signed on another
   device is: appended at the next place, as published and signed.
 - A witness counts, here as in a restore, only where it also signs, over a nonce made for
@@ -328,6 +337,13 @@ before a machine's request is admitted:
   the log kept here does not. The machine is told which, and the witnesses are asked again
   after 30 seconds. A log behind a rotation is put right by a restore; a machine its
   owners have replaced stays so.
+- Not being admitted for that reason is answered 503 with the reason `could_not_check`,
+  and so is a request that rests on a record this Identity Agent cannot read. 403 says
+  that the caller may not do this. A machine whose removal or withdrawn grant is on
+  record here is answered 403, whether or not the witnesses answer; only where it cannot
+  be read whether a new grant waits for it is it answered 503. Neither answer lets
+  anything through, and whoever has not proved which machine, owner or application they
+  are is told no more than the refusal they would get in any case.
 - What an admitted machine's request may authorise is the check already made of every
   request (ADR-050): its Controller Grant must be in force in the registry kept here,
   which the steps above have brought up to date. A row put back in the file after its
@@ -338,7 +354,7 @@ witness whose served log stops short of the newest event it signed that it holds
 as not having answered.
 
 A request nobody has proved they signed does not cause the witnesses to be asked and is
-told nothing of the result.
+told nothing of the result. An add-on asks only for somebody who has proved something to it.
 
 *Amended 2026-12-22.* **A machine's removal is sent until every witness holds it, and the
 owner is told how many do.** A removed machine stops here at once. Another copy of the data

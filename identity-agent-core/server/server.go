@@ -129,6 +129,8 @@ type CoreServer struct {
 	// addonStates is what each add-on keeps for this server
 	// (addon_host.go).
 	addonStates addonStates
+	// ownersRead is who the key log named when it was last read.
+	ownersRead ownersAsRead
 	// limits, appLimits: the limits apps are held to and the per-app rate
 	// (an_apps_reach_into_the_core_is_bounded.go).
 	limitsMu  sync.Mutex
@@ -1464,6 +1466,8 @@ func (s *CoreServer) buildRouterOf(addons []Addon, extras []func(chi.Router)) ch
 		// other way to learn the ceremony finished — it asks, rather than being
 		// told, which needs no channel back to a machine never spoken to.
 		r.Get("/controller/agent", s.handleWhoThisAgentIs)
+		// A borrowed machine ends its own authorisation, and no other.
+		r.Post("/controller/give-back", s.handleGiveBackMyPermission)
 
 		// Which half this installation is running. Written by the app on this
 		// computer when it is pointed at an agent elsewhere, and read back so a

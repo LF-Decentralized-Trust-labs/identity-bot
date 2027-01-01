@@ -46,6 +46,16 @@ func (s *CoreServer) EnsureKeriContact(oobiURL string) (*store.ContactRecord, bo
 	return s.ensureKeriContactIs(oobiURL, "")
 }
 
+// EnsureKeriContactIs is EnsureKeriContact for a caller that knows who should be
+// at that address: anybody else who answers there is refused, and nothing is
+// recorded (ensureKeriContactIs).
+func (s *CoreServer) EnsureKeriContactIs(oobiURL, expected string) (*store.ContactRecord, bool, error) {
+	if expected == "" {
+		return nil, false, fmt.Errorf("the identity expected at %s is required", oobiURL)
+	}
+	return s.ensureKeriContactIs(oobiURL, expected)
+}
+
 // ensureKeriContactIs is EnsureKeriContact with the identity the caller expects
 // to find there.
 //

@@ -59,6 +59,10 @@ app.post("/verify", async (req, res) => {
     const expectedSiteAid = req.body?.expected_site_aid ?? req.body?.expectedSiteAid;
     const expectedBrowserKey = req.body?.expected_browser_key ?? req.body?.expectedBrowserKey;
     const expectedFrontEnd = req.body?.expected_front_end ?? req.body?.expectedFrontEnd;
+    // A null is refused below, not taken as "not given": a site whose expiry
+    // went missing must hear about it.
+    const challengeExpiry =
+      req.body?.challenge_expiry !== undefined ? req.body.challenge_expiry : req.body?.challengeExpiry;
     const maxSkewSeconds = req.body?.max_skew_seconds ?? req.body?.maxSkewSeconds;
     const referenceNow =
       req.body?.reference_now_rfc3339 ?? req.body?.referenceNowRfc3339;
@@ -77,6 +81,9 @@ app.post("/verify", async (req, res) => {
     if (maxSkewSeconds !== undefined && freshnessWindowSeconds(maxSkewSeconds) === null) {
       return res.status(400).json({ ok: false, reason: "max_skew_seconds must be a whole number of seconds" });
     }
+    if (challengeExpiry !== undefined && !Number.isFinite(parseRfc3339(challengeExpiry))) {
+      return res.status(400).json({ ok: false, reason: "challenge_expiry is not an RFC 3339 time" });
+    }
     if (req.body?.signing_verkey_qb64 ?? req.body?.signingVerkeyQb64) {
       return res.status(400).json({
         ok: false,
@@ -90,6 +97,7 @@ app.post("/verify", async (req, res) => {
       expectedSiteAid,
       expectedBrowserKey,
       expectedFrontEnd,
+      challengeExpiry,
       maxSkewSeconds,
       resolveKey,
     };

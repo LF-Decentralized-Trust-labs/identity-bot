@@ -441,7 +441,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 					return
 				}
 				how, owner, proofErr := s.theProofOfTheOwner(r)
-				if refuseTheBody(w, proofErr) {
+				if refuseTheBody(w, proofErr) || refuseWhatCouldNotBeRead(w, proofErr) {
 					return
 				}
 				if how != "" {
@@ -479,7 +479,7 @@ func (s *CoreServer) authorize(routes chi.Routes) func(http.Handler) http.Handle
 					return
 				}
 				how, owner, proofErr := s.theProofOfTheOwner(r)
-				if refuseTheBody(w, proofErr) {
+				if refuseTheBody(w, proofErr) || refuseWhatCouldNotBeRead(w, proofErr) {
 					return
 				}
 				if how != "" {
@@ -643,9 +643,11 @@ func (s *CoreServer) howThisIsTheOwner(r *http.Request) string {
 // theProofOfTheOwner is howThisIsTheOwner, and also says when the proof failed
 // because of the body -- over the bound for its route, or not the one the
 // request signed (X-IA-Body-Digest): the failures the caller can fix by sending
-// something else, so they are carried out rather than thrown away. The error is
-// only ever a requestTooLarge or a bodyDoesNotMatchItsDigest, and only with
-// how == "".
+// something else, so they are carried out rather than thrown away -- or because
+// something it rests on could not be checked, once the owner's signature
+// verified. A check that could not be made before that is not said: nobody has
+// proved anything yet. The error is only ever a requestTooLarge, a
+// bodyDoesNotMatchItsDigest or an aGrantNotRead, and only with how == "".
 //
 // The owner is said where the proof was their signature, with the key that made
 // it, and is nil otherwise.
@@ -670,6 +672,9 @@ func (s *CoreServer) theProofOfTheOwner(r *http.Request) (string, *OwnerAuthorit
 	var mismatched bodyDoesNotMatchItsDigest
 	if errors.As(err, &mismatched) {
 		return "", nil, mismatched
+	}
+	if owner != nil && errors.As(err, new(aGrantNotRead)) {
+		return "", nil, err
 	}
 	return "", nil, nil
 }
@@ -855,6 +860,9 @@ func (s *CoreServer) serveOnTheOwnersConsent(
 		return
 	}
 	digest, err := s.theConsentNamesThisRequest(r, proof)
+	if refuseWhatCouldNotBeRead(w, err) {
+		return
+	}
 	if err != nil {
 		denyAuthorization(w, "the owner's consent does not hold for this request: "+err.Error())
 		return

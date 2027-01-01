@@ -155,7 +155,8 @@ type ownerConsentAnswer struct {
 }
 
 // The states an Ask of action 10 is stored in, and the outcomes a closed one
-// carries. expired and void are computed when it is read, never stored.
+// carries. expired and void are computed when it is read, never stored, and so
+// is withdrawn where an Ask ended with the machine that asked.
 const (
 	ownerConsentPending   = "pending"
 	ownerConsentExecuting = "executing"
@@ -187,7 +188,11 @@ type ownerConsentRecord struct {
 	// Owner is the one owner the Ask is for (its `to`).
 	Owner   string              `json:"owner"`
 	AskedBy ownerConsentAskedBy `json:"asked_by"`
-	Nonce   string              `json:"nonce"`
+	// AskerGranted is when the grant the controller that asked was let in
+	// under was given. The Ask waits only while that grant stands
+	// (an_ask_ends_with_the_machine_that_asked.go). Zero where the owner asked.
+	AskerGranted time.Time `json:"asker_granted"`
+	Nonce        string    `json:"nonce"`
 
 	State        string    `json:"state"`
 	Outcome      string    `json:"outcome,omitempty"`
@@ -195,7 +200,9 @@ type ownerConsentRecord struct {
 	ResultStatus int       `json:"result_status,omitempty"`
 	Created      time.Time `json:"created"`
 	Expires      time.Time `json:"expires"`
-	Closed       time.Time `json:"closed,omitempty"`
+	// Closed is when it ended. On an Ask still stored as pending, it is when it
+	// was first seen to have ended (makeRoomLocked).
+	Closed time.Time `json:"closed,omitempty"`
 	// Consent is the owner's signed consent, kept as the record of it once
 	// the request ran or was tried.
 	Consent *ownerConsentProof `json:"consent,omitempty"`

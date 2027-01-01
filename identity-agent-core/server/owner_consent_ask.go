@@ -352,8 +352,12 @@ func (ownerConsentAskHandler) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 		// here; but the person is told it was not passed on, never that it was.
 		if err := s.declineOwnerConsent(base, id, c, seed); err != nil {
 			log.Printf("[owner-consent] a decline was not taken by the organisation: %v", err)
-			return map[string]interface{}{"ok": true, "declined": true, "declined_recorded": false,
-				"reason": ownerConsentDeclineNotTold}, nil
+			why := ownerConsentDeclineNotTold
+			var refused *ownersPostRefused
+			if errors.As(err, &refused) && refused.status == http.StatusConflict {
+				why = ownerConsentDeclineNotWaiting
+			}
+			return map[string]interface{}{"ok": true, "declined": true, "declined_recorded": false, "reason": why}, nil
 		}
 		return map[string]interface{}{"ok": true, "declined": true, "declined_recorded": true}, nil
 	}
@@ -408,6 +412,11 @@ func (ownerConsentAskHandler) Execute(s *CoreServer, ctx AskContext, d ScanDecis
 // there waits until it ends.
 const ownerConsentDeclineNotTold = "Declined here. Your organisation has not been told yet, so it still shows the request as waiting until it ends."
 
+// ownerConsentDeclineNotWaiting is said when the owner declined and the
+// organisation answered that the Ask no longer waits: it had been answered, or
+// had ended, before the decline came.
+const ownerConsentDeclineNotWaiting = "Declined here. Your organisation says this request was no longer waiting for you, so your answer changed nothing there."
+
 // ownerConsentAnswerLost is said when the approval was sent and what the
 // organisation made of it did not come back.
 const ownerConsentAnswerLost = "The answer from your organisation did not arrive, so this may or may not have been carried out."
@@ -444,7 +453,17 @@ func postAsTheOwner(client *http.Client, base, path string, body []byte, owner, 
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("the organisation answered %s with status %d", path, resp.StatusCode)
+		return &ownersPostRefused{path: path, status: resp.StatusCode}
 	}
 	return nil
+}
+
+// ownersPostRefused is an answer to postAsTheOwner other than a 2xx.
+type ownersPostRefused struct {
+	path   string
+	status int
+}
+
+func (e *ownersPostRefused) Error() string {
+	return fmt.Sprintf("the organisation answered %s with status %d", e.path, e.status)
 }

@@ -183,6 +183,16 @@ async function main() {
       const r = await withOptions(extra);
       if (r.status !== 400) fail(`${JSON.stringify(extra)} was answered ${r.status}`);
     }
+    // An answer that comes after the challenge ended is refused.
+    for (const [challenge_expiry, status] of [
+      [new Date(Date.now() + 60_000).toISOString(), 200],
+      [new Date(Date.now() - 32_000).toISOString(), 401],
+      ["tomorrow", 400],
+      [null, 400],
+    ]) {
+      const r = await withOptions({ challenge_expiry });
+      if (r.status !== status) fail(`challenge_expiry ${challenge_expiry} was answered ${r.status}`);
+    }
     // A window wider than an hour is narrowed to an hour.
     const wide = await withOptions({ max_skew_seconds: 1000000, reference_now_rfc3339: new Date(Date.now() + 2 * 3600 * 1000).toISOString() });
     if (wide.status !== 401) fail(`an assertion checked two hours on with a wide window was answered ${wide.status}`);

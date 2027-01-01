@@ -414,11 +414,13 @@ func (s *CoreServer) handleRedeemSignerInvite(w http.ResponseWriter, r *http.Req
 }
 
 // StatusOfARefusedRedeem is the HTTP status for a redeem AcceptFoundingSigner
-// refused, so a route an overlay mounts answers as this core's own does.
+// or VerifyEmployeeRedeem refused, so a route an overlay mounts answers as this core's own does.
 func StatusOfARefusedRedeem(err error) int { return statusOfARefusedRedeem(err) }
 
 func statusOfARefusedRedeem(err error) int {
 	switch {
+	case errors.Is(err, errCouldNotCheck):
+		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrRedeemNotProven):
 		return http.StatusForbidden
 	case errors.Is(err, ErrRedeemMalformed), errors.Is(err, ErrInviteNotRedeemable):

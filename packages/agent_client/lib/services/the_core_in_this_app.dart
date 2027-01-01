@@ -47,7 +47,6 @@ class TheCoreInThisApp {
   static const waitAtMost = Duration(seconds: 90);
 
   static Future<void> Function()? _bringBack;
-  static String? _holding;
   static final Set<String> _addresses = {};
   static AppLifecycleListener? _hook;
 
@@ -61,13 +60,11 @@ class TheCoreInThisApp {
   static void isStartingAt(String origin) =>
       _addresses.add(_originOf(Uri.parse(origin)));
 
-  /// Records that the core in this app was started on [dataDirectory] and is
-  /// at [AgentConfig.coreBaseUrl]. [bringBack] starts it again if it has
-  /// stopped answering, holding [TheCoreIsSettled] while it does, and does
-  /// nothing if it answers.
-  static void startedOn(String dataDirectory,
-      {required Future<void> Function() bringBack}) {
-    _holding = dataDirectory;
+  /// Records that the core in this front end was started and is at
+  /// [AgentConfig.coreBaseUrl]. [bringBack] starts it again if it has stopped
+  /// answering, holding [TheCoreIsSettled] while it does, and does nothing if it
+  /// answers.
+  static void started({required Future<void> Function() bringBack}) {
     _bringBack = bringBack;
     _addresses.add(_originOf(Uri.parse(AgentConfig.coreBaseUrl)));
     _followTheApp();
@@ -97,7 +94,6 @@ class TheCoreInThisApp {
   @visibleForTesting
   static void forget() {
     _bringBack = null;
-    _holding = null;
     _addresses.clear();
     _hook?.dispose();
     _hook = null;
@@ -111,8 +107,10 @@ class TheCoreInThisApp {
   /// has the old one.
   static bool isAt(Uri url) => _addresses.contains(_originOf(url));
 
-  /// Sends [request], which [isAt] this core, through [send].
+  /// Sends [request], which [isAt] this core and was made for the identity
+  /// [whose] ([TheCoreIsSettled.whose]), through [send].
   static Future<http.StreamedResponse> reach(http.BaseRequest request,
+      Object? whose,
       Future<http.StreamedResponse> Function(http.BaseRequest) send) async {
     // Part of the start or switch itself, which would wait for ever for its
     // own end.
@@ -121,12 +119,8 @@ class TheCoreInThisApp {
       throw TheCoreInThisAppDidNotAnswer(request.url);
     }
 
-    // The identity this was asked of: the last one whose core was started,
-    // also while that core is being brought back or another is being opened.
-    final askedOf = _holding;
-
     final whole = await theWholeOf(request);
-    final now = await _whereItProvesItself(askedOf, request.url);
+    final now = await _whereItProvesItself(whose, request.url);
     if (now != null) {
       try {
         return await send(now == whole.url ? whole : aCopyOf(whole, url: now));
@@ -136,10 +130,9 @@ class TheCoreInThisApp {
     }
 
     // Somebody else may be bringing it back already, or switching.
-    await _untilSettled(request.url);
-    _refuseIfMoved(askedOf, request.url);
+    await _untilSettled(whose, request.url);
     await bringItBackIfAway();
-    final back = await _whereItProvesItself(askedOf, request.url);
+    final back = await _whereItProvesItself(whose, request.url);
     if (back == null) throw TheCoreInThisAppDidNotAnswer(request.url);
     try {
       return await send(aCopyOf(whole, url: back));
@@ -159,15 +152,14 @@ class TheCoreInThisApp {
 
   /// Where [url] is on the core now, once nothing is starting or switching and
   /// the core there has proved itself, or null if it does not.
-  static Future<Uri?> _whereItProvesItself(String? askedOf, Uri url) async {
+  static Future<Uri?> _whereItProvesItself(Object? whose, Uri url) async {
     while (true) {
-      await _untilSettled(url);
-      _refuseIfMoved(askedOf, url);
+      await _untilSettled(whose, url);
       final now = whereItIsNow(url);
       final proved = await provesItself(now);
       // Not while another core was being started as this one was asked.
       if (!TheCoreIsSettled.isSettled || now != whereItIsNow(url)) continue;
-      _refuseIfMoved(askedOf, url);
+      refuseUnlessStillOpen(whose, url);
       return proved ? now : null;
     }
   }
@@ -183,12 +175,15 @@ class TheCoreInThisApp {
     }
   }
 
-  static Future<void> _untilSettled(Uri url) async {
+  /// Refused before the wait where it can only be refused after it.
+  static Future<void> _untilSettled(Object? whose, Uri url) async {
+    refuseUnlessStillOpen(whose, url);
     try {
       await TheCoreIsSettled.untilSettled().timeout(waitAtMost);
     } on TimeoutException {
       throw TheCoreInThisAppDidNotAnswer(url);
     }
+    refuseUnlessStillOpen(whose, url);
   }
 
   /// [url], which [isAt] this core, at the port the core has now.
@@ -197,18 +192,19 @@ class TheCoreInThisApp {
     return url.replace(scheme: core.scheme, host: core.host, port: core.port);
   }
 
-  /// A request made of one identity is never delivered to another that was
-  /// opened while it waited.
-  static void _refuseIfMoved(String? askedOf, Uri url) {
-    if (askedOf != null && askedOf != _holding) {
-      throw TheCoreInThisAppDidNotAnswer(url,
-          'Another identity was opened on this device before this was done. '
-          'Nothing was sent.');
+  /// A request made for one identity ([whose]) is not delivered once it logged
+  /// out or another was opened, on a phone or on a computer.
+  static void refuseUnlessStillOpen(Object? whose, Uri url) {
+    if (!TheCoreIsSettled.isStillOpen(whose)) {
+      throw TheCoreInThisAppDidNotAnswer(url, itChanged);
     }
   }
+
+  static const itChanged = 'Another identity was opened on this device, or this '
+      'one was logged out, before this was done. Nothing was sent.';
 }
 
-/// The core in this app could not be reached, or no longer holds the identity
+/// The core on this device could not be reached, or no longer holds the identity
 /// that was asked. The request was not delivered.
 ///
 /// A [http.ClientException], so everything that already treats a failed

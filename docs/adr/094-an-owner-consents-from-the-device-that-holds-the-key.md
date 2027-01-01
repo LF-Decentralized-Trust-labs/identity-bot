@@ -5,6 +5,7 @@
 **Amended:** 2026-12-22 — the person's score is checked before an approval is signed (Amendment 1)
 **Amended:** 2026-12-22 — the owner's device asks what waits for it, and an act has a short name (Amendment 2)
 **Amended:** 2026-12-22 — the owner's device gives its messaging keys again (Amendment 3)
+**Amended:** 2026-12-26 — an Ask a controller made ends with that controller's authorisation (Amendment 4)
 **Deciders:** Rob Andersen
 **Amends:** ADR-050, by its Amendment 5 (its list of actions closed to a controller gains `POST /api/owner-consents/{id}/decline`, decision 3)
 **Builds on:** ADR-045 (every asset gets an identity and a grant), ADR-050 (one check for controller actions, and the actions closed to a controller), ADR-077 Amendment of 2026-12-13 (an owner the key log names signs on their own device, through Ask action 9), ADR-087 (an owner's key log anchors the Identity Agent it founds)
@@ -96,6 +97,11 @@ What is needed is a way for the owner to say yes, on their own device, to exactl
 | The words the device shows are written by the organisation's Identity Agent | Accepted by design | No: the requester is the owner's own organisation, and the device signs the digest of exactly those words | Renderers on the device for the highest acts, if wanted | none needed |
 | Text is judged by the Unicode 15.0 facts pinned in `setupfile`, so an emoji or other character added since is refused in a path and shown as the replacement mark � in a quoted name | Not built yet | No: nothing is hidden from the owner, and the request can still be asked for by an identifier | Move the pinned facts to the newest Unicode | tracked |
 | Four controllers, each keeping exactly a quarter of the store of Asks, can fill it with fresh history and keep any other controller from asking for up to a day | Accepted by design | No: the owner can still ask, and it needs four controllers the owner authorised acting together | none needed | none needed |
+| A controller's Ask that does not say under which grant it was made, as one kept by an earlier version does not, has ended and has to be asked again | Accepted by design | No: nothing that waited is run without knowing the grant it rests on, and the controller can ask again at once | none needed | none needed |
+| An Ask ends also where its controller was authorised again without having been removed, so it has to be asked again | Accepted by design | No: the controller can ask at once, and is told why the earlier Ask ended | none needed | none needed |
+| A request already running when its controller is removed finishes | Accepted by design | No: the owner had approved it, and it is recorded as done | none needed | none needed |
+| Where the Identity Agent cannot read its key state, or whether the controller that asked is let in, or cannot reach enough of its witnesses to know, or is issuing that controller's grant again at that moment, an approval is refused | Accepted by design | No: the Ask still waits, up to its expiry, and can be approved once that can be read, unless what is then read has ended it | none needed | none needed |
+| When an Ask ended because its controller was removed, or the keys or owners changed, is not recorded. In a full store it is taken to have ended when that is first seen there, so it can be kept longer than a day after its end | Accepted by design | No: how it ended can be read for at least the day decision 8 gives an asker within its share | none needed | none needed |
 | The Ask's digest on the last line of the signed form cannot be checked from a credential | Accepted by design | No: the issuing Identity Agent checked it before it ran the request, and keeps the Ask | none needed: a verifier who needs it asks the issuer for the Ask | none needed |
 
 ## Amendment 1 (2026-12-22): the person's score is checked before an approval is signed
@@ -129,3 +135,16 @@ Approving is unchanged: a listed request opens by the same two calls as a scanne
 - **At the founding.** A device that cannot read its messaging keys does not ask to found, and says why. Before, it founded an organisation that could not reach its owner.
 
 **Why.** Either side can lose the keys exchanged at the founding, and the device then said that the organisation did not answer, each time it asked.
+
+## Amendment 4 (2026-12-26): an Ask a controller made ends with that controller's authorisation
+
+**Decision.** An Ask a controller made waits only while that controller is let in, under the grant it had when it asked.
+
+- **What ends it.** The controller is removed, its grant ends by time or is withdrawn, or it is authorised again. The Ask keeps when the grant it was made under was given, so a later grant to the same controller opens no earlier Ask. A controller's Ask that does not say so has ended. This is read each time the Ask is, as its expiry and its key state are, and not written when a controller is removed. So removing a controller never waits for the Asks, and they end with it also where nothing could be written, or where the removal was learned from the identity's witnesses.
+- **What is checked before anything runs.** With the checks of decision 4, the controller must be let in by the check the gate makes of its own requests: the key log level with the witnesses, and the grant standing. The grant is checked again under the lock a request runs under, just before the Ask is written as `executing`.
+- **What cannot be read ends nothing.** The approval is refused with a 503, nothing runs, and the Ask still waits. This is so where a record of the controller's grant cannot be read, where the grant's transaction log or what waits for it on the device is damaged, for the key state of decision 4, and while a controller's grant is being issued again under the same authorisation, when its earlier credential is withdrawn a moment before its record names the new one. A grant whose own credential is damaged has ended, as at the gate.
+- **What is said.** The Ask leaves the owner's list. It reads as closed, `withdrawn`, with the reason: the machine that asked was removed, its authorisation has expired, or it was authorised again. An approval of it is answered 410 with the same reason. An Ask is served at its pointer only while it waits. An owner who answers one that ended since it was shown to them is told by their device that it can no longer be found and that nothing was sent just now; where it ended as a decline was on its way, that it was no longer waiting.
+
+An Ask the owner made rests on no controller and is not affected.
+
+**Why.** The owner approves what a machine acting for them asked. Once they have taken that machine's authorisation away, what it asked for is no longer asked on their behalf.

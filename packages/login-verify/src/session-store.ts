@@ -1,9 +1,26 @@
 import type { SessionRecord, SessionState } from "./types.js";
 
+/** How long a sign-in is kept after its challenge ended, answered or not, so its
+ *  page can still read how it went. */
+const KEPT_AFTER_ITS_END_MS = 10 * 60 * 1000;
+
 export class InMemorySessionStore {
   private sessions = new Map<string, SessionRecord>();
+  private sweptAt = 0;
+
+  /** Forgets the sign-ins that ended long enough ago. Runs when another one
+   *  starts, at most once a second. */
+  private sweep(): void {
+    const now = Date.now();
+    if (Math.abs(now - this.sweptAt) < 1000) return;
+    this.sweptAt = now;
+    for (const [token, rec] of this.sessions) {
+      if (Date.parse(rec.expiresAt) + KEPT_AFTER_ITS_END_MS < now) this.sessions.delete(token);
+    }
+  }
 
   set(record: SessionRecord): void {
+    this.sweep();
     this.sessions.set(record.token, record);
   }
 

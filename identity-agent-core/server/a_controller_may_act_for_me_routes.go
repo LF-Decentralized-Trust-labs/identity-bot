@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"identity-agent-core/internal/jsonreply"
+	"identity-agent-core/permission"
 )
 
 // The owner's side of authorising a controller.
@@ -26,7 +29,9 @@ import (
 //   - Granting is owner-only. A controller that could enrol another one could
 //     make its own access outlive the revocation of the grant the owner knows
 //     about.
-//   - Revoking is owner-only too, done from the device holding the key.
+//   - Revoking is owner-only too, done from the device holding the key. A
+//     borrowed machine may end its own grant and no other
+//     (handleGiveBackMyPermission).
 //   - Listing is open to a controller, subject to the one check.
 
 // handleGrantController records that a machine may act for this identity.
@@ -225,4 +230,68 @@ func (s *CoreServer) handleRevokeController(w http.ResponseWriter, r *http.Reque
 		answer["removal"] = removal
 	}
 	writeJSON(w, answer)
+}
+
+// The refusals of handleGiveBackMyPermission, told apart by their code.
+var (
+	errNotBorrowed   = errors.New("the owner keeps this machine, so only the owner ends its authorisation")
+	errApprovedAgain = errors.New("this machine was authorised again after this request was signed, " +
+		"so it ends nothing: sign a new one to end the authorisation it has now")
+)
+
+// controllerGaveBack is the kind of the Activity row for a machine that ended
+// its own authorisation.
+const controllerGaveBack = "controller.gave_back"
+
+// handleGiveBackMyPermission ends the authorisation of the borrowed machine that
+// signed the request: from then on it is refused, though it still has its key.
+//
+// The machine is the one whose signature the gate checked. Nothing in the
+// request names another, so none can be ended by it. What a request ends is the
+// authorisation it was signed under: one signed before the owner authorised the
+// machine again ends nothing, whether it is replayed or only arrives late.
+//
+// It does not use authorityOf, which holds grantsMu for reading while
+// revokeControllerIf waits for it.
+func (s *CoreServer) handleGiveBackMyPermission(w http.ResponseWriter, r *http.Request) {
+	asked, ok := TheControllerThatAsked(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest,
+			"a machine acting for you ends its own authorisation here, and this request is not from one", "")
+		return
+	}
+	signedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(r.Header.Get(headerControllerTimestamp)))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, headerControllerTimestamp+" must be RFC3339", "")
+		return
+	}
+	ended, err := s.revokeControllerIf(asked.ControllerAID, func(now ControllerGrant) error {
+		switch {
+		case now.Grade != GradeScoped:
+			return errNotBorrowed
+		case !now.GrantedAt.Equal(asked.GrantedAt) || signedAt.Before(now.GrantedAt):
+			return errApprovedAgain
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errNotBorrowed):
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: err.Error(), Code: "not_borrowed"})
+		return
+	case errors.Is(err, errApprovedAgain):
+		jsonreply.Write(w, http.StatusConflict, ErrorResponse{Error: err.Error(), Code: "approved_again"})
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "this machine's authorisation could not be ended", err.Error())
+		return
+	}
+	// The owner did not do this, so Activity says who did. Not where another
+	// request of the machine ended it first.
+	if ended && s.ActivityLog != nil {
+		s.ActivityLog.RecordGovernanceEvent(permission.CallerContext{
+			CallerAID: asked.ControllerAID, Transport: "controller",
+			Reason: clampWhy(clipName(asked.Label) + " ended its own authorisation"),
+		}, controllerGaveBack, "ok")
+	}
+	writeJSON(w, map[string]any{"ok": true})
 }
