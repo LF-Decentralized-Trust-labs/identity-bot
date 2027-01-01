@@ -307,6 +307,17 @@ private-use range or inside an implementation.
 - **Outcome:** the individual derives/reuses a stable pairwise AID for the org and
   is added to the org's roster (pending → active on approval). The *code + schema
   are universal*; the roster/approval mechanics are an implementation concern.
+- **Redeem:** `POST /api/employees/invites/{invite_token}/redeem` on the organization
+  carries `pairwise_aid`, `name`, `photo`, `oobi`, `signed_at` (RFC 3339), `key_log` (the
+  key log of `pairwise_aid`, in the form of `sign_org`'s `owner_kel`) and `signature`, by
+  the key that log puts in force, over the exact bytes of this JSON object, written as
+  `sign_org`'s redeem text is (ADR-030, Amendment 1):
+  `{"invite_token":"…","name":"…","oobi":"…","org_aid":"…","pairwise_aid":"…","role":"redeem_employee_invite","signed_at":"…"}`.
+  An answer that does not prove control of the identifier it names, or was signed more
+  than five minutes from the organization's clock, is refused with 403, and the invite is
+  not used. `photo` is not signed. An invite adds somebody new: it changes nobody who is
+  already on the roster, and somebody declined or removed is brought back only by an
+  approval, not by an invite (409).
 
 ### `t = 4` · `sign_org`
 - **Summary:** an individual attests (vouches) that a real person stands behind a

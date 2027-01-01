@@ -172,11 +172,8 @@ func (s *CoreServer) verifyTheRedeemerHoldsTheIdentity(a SignerAcceptance, found
 	if founding && c.Designated == 0 {
 		return fmt.Errorf("the identity an organisation is founded with names witnesses, and %s names none", a.PairwiseAID)
 	}
-	if c.Unverified != "" {
-		return fmt.Errorf("this history cannot be corroborated: %s", c.Unverified)
-	}
-	if c.Contradicted {
-		return fmt.Errorf("this history is not the whole history: %s", c.Why)
+	if err := refusedByItsWitnesses(c); err != nil {
+		return err
 	}
 	if !c.Corroborated() && c.Designated > 0 {
 		log.Printf("[signer] %s redeemed on a history its witnesses did not confirm "+

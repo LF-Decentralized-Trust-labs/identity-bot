@@ -352,7 +352,8 @@ func namesNoInvite(vouch string) bool {
 	return !names && jsonStringField([]byte(vouch), "action") == ownershipVouchAction
 }
 
-// anAgreementRefused is why an agreement to own was not taken. It is answered
+// anAgreementRefused is why an agreement to own, or an answer to an employee
+// invite (VerifyEmployeeRedeem), was not taken. It is answered
 // as a redeem that proves nothing is (ErrRedeemNotProven, 403), in its own
 // words: the redeemer may well have proved who they are.
 type anAgreementRefused struct{ why error }

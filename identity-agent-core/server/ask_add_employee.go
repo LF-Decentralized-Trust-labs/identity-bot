@@ -118,10 +118,18 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 		return nil, ferr
 	}
 	profile, _ := s.DataStore.GetProfile()
-	body, _ := json.Marshal(disclosureBody(fields, profile, map[string]string{
+	sent := disclosureBody(fields, profile, map[string]string{
 		"pairwise_aid": rel.PairwiseAID,
 		"oobi":         rel.RelayOOBI,
-	}))
+	})
+	redeem, err := s.proveAnEmployeeRedeem(p, rel, sent)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(redeem)
+	if err != nil {
+		return nil, err
+	}
 	redeemURL := strings.TrimRight(ctx.Base, "/") + "/api/employees/invites/" + p.InviteToken + "/redeem"
 	resp, err := siteClient(15*time.Second, redeemURL).Post(redeemURL, "application/json", strings.NewReader(string(body)))
 	if err != nil {
@@ -147,6 +155,36 @@ func (addEmployeeAsk) Execute(s *CoreServer, ctx AskContext, d ScanDecision) (ma
 		"pairwise_aid": rel.PairwiseAID,
 		"status":       "pending", // the org must approve before access is granted
 	}, nil
+}
+
+// proveAnEmployeeRedeem is what is sent to answer the invite p: the fields in
+// sent, and the proof that this device holds the identifier it made for the
+// organisation (VerifyEmployeeRedeem).
+func (s *CoreServer) proveAnEmployeeRedeem(p addEmployeePayload, rel *login.SiteRelationship, sent map[string]string) (map[string]interface{}, error) {
+	seed, err := s.loginHandler.RelationshipSeed(rel)
+	if err != nil {
+		return nil, fmt.Errorf("the key of the identifier made for the organization: %w", err)
+	}
+	defer zero(seed)
+	keyLog, err := s.relationshipKeyLogRecords(rel, seed)
+	if err != nil {
+		return nil, fmt.Errorf("the key log the organization checks this answer against: %w", err)
+	}
+	signedAt := time.Now().UTC().Format(time.RFC3339)
+	// The name is read back from what is sent, so what is signed is what is
+	// sent, whatever the action declares.
+	signature, err := login.SignString(string(EmployeeRedeemSigningInput(p.InviteToken, p.OrgAID, EmployeeRedeemRequest{
+		PairwiseAID: rel.PairwiseAID, Name: sent[discloseName], OOBI: sent["oobi"], SignedAt: signedAt,
+	})), seed)
+	if err != nil {
+		return nil, fmt.Errorf("sign the answer to the invitation: %w", err)
+	}
+	redeem := make(map[string]interface{}, len(sent)+3)
+	for k, v := range sent {
+		redeem[k] = v
+	}
+	redeem["signed_at"], redeem["key_log"], redeem["signature"] = signedAt, keyLog, signature
+	return redeem, nil
 }
 
 // anEmploymentInviteIsTheOrganisations refuses an invite to be employed that

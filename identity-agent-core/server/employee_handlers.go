@@ -114,18 +114,37 @@ func (s *CoreServer) handleCreateEmployeeInvite(w http.ResponseWriter, r *http.R
 }
 
 // handleRedeemEmployeeInvite is called by the accepting employee's agent during
-// add_employee. It records them on the roster as PENDING (the org must approve before
-// the membership gate admits them).
+// add_employee. Once the answer proves its sender holds the identifier it names
+// (VerifyEmployeeRedeem), it records them on the roster as PENDING (the org must
+// approve before the membership gate admits them). It adds somebody new and
+// never changes a row that is there.
 func (s *CoreServer) handleRedeemEmployeeInvite(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
-	var body struct {
-		PairwiseAID string `json:"pairwise_aid"`
-		Name        string `json:"name"`
-		OOBI        string `json:"oobi"`
+	var body EmployeeRedeemRequest
+	// Bounded before it is read, as an owner's redeem is: a key log and the
+	// photo the person agreed to share.
+	r.Body = http.MaxBytesReader(w, r.Body, maxSignerRedeemBody)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "the redeem is larger than one can be", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "the redeem is not readable", http.StatusBadRequest)
+		return
 	}
-	json.NewDecoder(r.Body).Decode(&body)
-	if body.PairwiseAID == "" {
-		http.Error(w, "pairwise_aid required", http.StatusBadRequest)
+	// An invite to own the organisation is answered at its own route.
+	if inv, ok := s.assetHandler.Store.GetEmployeeInvite(token); !ok || inv.Revoked || inv.IsSigner {
+		http.Error(w, "invalid invite", http.StatusBadRequest)
+		return
+	}
+	if err := s.VerifyEmployeeRedeem(token, body); err != nil {
+		http.Error(w, err.Error(), statusOfARefusedRedeem(err))
+		return
+	}
+	// Before the invite is used, so asking again uses nothing.
+	if there, ok := s.assetHandler.Store.GetEmployee(body.PairwiseAID); ok {
+		whyNoInviteAddsThem(w, there.Status)
 		return
 	}
 	// Check and spend in one locked step; handed back below if the redeem fails.
@@ -142,17 +161,22 @@ func (s *CoreServer) handleRedeemEmployeeInvite(w http.ResponseWriter, r *http.R
 		http.Error(w, "the invite could not be redeemed", http.StatusInternalServerError)
 		return
 	}
-	emp := asset.Employee{
+	there, added, err := s.assetHandler.Store.AddEmployee(asset.Employee{
 		PairwiseAID: body.PairwiseAID,
 		Name:        body.Name,
 		Role:        inv.Role,
 		Status:      "pending",
 		InviteToken: enrolsecret.Digest(token), // the roster keeps no code
 		OOBI:        body.OOBI,
-	}
-	if err := s.assetHandler.Store.UpsertEmployee(emp); err != nil {
+	})
+	if err != nil {
 		_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !added { // two answers at once: the other one added them
+		_ = s.assetHandler.Store.ReleaseEmployeeInvite(token)
+		whyNoInviteAddsThem(w, there.Status)
 		return
 	}
 	writeJSON(w, map[string]string{"status": "pending"})
