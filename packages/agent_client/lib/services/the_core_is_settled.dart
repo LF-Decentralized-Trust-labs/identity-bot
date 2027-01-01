@@ -15,7 +15,13 @@ import 'dart:async';
 /// sees no difference.
 ///
 /// Calls nest and overlap safely: it opens when the last one that closed it
-/// ends, and it reports a failure if any of them failed.
+/// ends, and it reports how the last start in it went.
+///
+/// It also knows WHICH IDENTITY each thing belongs to. Every log-out and every
+/// opening makes a new one ([toAnotherIdentity]), and a hold, a start and a
+/// request each remember the one they were made for ([whose]). What was made
+/// for one that is no longer open is not sent, and says nothing about how the
+/// start of the next one went.
 class TheCoreIsSettled {
   const TheCoreIsSettled._();
 
@@ -23,15 +29,24 @@ class TheCoreIsSettled {
   static Completer<void> _settled = Completer<void>()..complete();
   static bool _worked = true;
 
-  /// Whether anything in what is running now has failed.
-  static bool _failed = false;
+  /// The identity that is open, by nothing but being this object.
+  static Object _identity = Object();
+
+  /// How many log-outs and openings are under way.
+  static int _changing = 0;
+
+  /// What closes a connection that belongs to the open identity.
+  static final Set<void Function()> _closes = {};
 
   /// Runs [startingOrSwitching] with the gate closed, and opens it afterwards
   /// whether or not it worked — a failed start is a refusal with a reason, not
   /// a request waiting for ever.
   static Future<T> during<T>(Future<T> Function() startingOrSwitching) async {
     _begin();
-    final piece = _Piece(_current);
+    final piece = _Piece(_current, _identity);
+    for (var p = piece.within; p != null; p = p.within) {
+      p.hadOneWithin = true;
+    }
     var worked = false;
     try {
       final result =
@@ -40,7 +55,69 @@ class TheCoreIsSettled {
       return result;
     } finally {
       piece.ended = true;
-      _end(worked: worked);
+      _end(piece, worked: worked);
+    }
+  }
+
+  /// Runs a log-out, or the opening of another identity: [stop] ends the core
+  /// that is open, and [start], if given, starts the next one. Requests are held
+  /// as in [during]. From the end of [stop] this is about the next identity.
+  static Future<void> toAnotherIdentity(Future<void> Function() stop,
+          [Future<void> Function()? start]) =>
+      during(() async {
+        _changing++;
+        try {
+          try {
+            await stop();
+          } finally {
+            _identity = Object();
+            for (var p = _current; p != null; p = p.within) {
+              if (!p.onlyAsks) p.whose = _identity;
+            }
+            final closes = {..._closes};
+            _closes.clear();
+            for (final close in closes) {
+              close();
+            }
+          }
+          await start?.call();
+        } finally {
+          _changing--;
+        }
+      });
+
+  /// Which identity a request made now is for: that of the start or switch it
+  /// is part of, or else the open one. Null while another one is being opened
+  /// or this one logs out, when it is for neither.
+  static Object? get whose {
+    for (var p = _current; p != null; p = p.within) {
+      if (!p.ended) return p.whose;
+    }
+    return _changing > 0 ? null : _identity;
+  }
+
+  /// Whether the identity [whose] named is still the open one. Asked right
+  /// before anything made for it is sent. Once it logs out, only what its own
+  /// start asks still goes out.
+  static bool isStillOpen(Object? whose) =>
+      identical(whose, _identity) && (_changing == 0 || isRunningThis);
+
+  /// Has [close] called once, when the open identity logs out or another is
+  /// opened. The answer takes that back.
+  static void Function() whenItChanges(void Function() close) {
+    _closes.add(close);
+    return () => _closes.remove(close);
+  }
+
+  /// Runs [asking] so that every request it makes is for [whose]. What it leaves
+  /// running once it has completed asks for itself again.
+  static Future<T> askingFor<T>(
+      Object? whose, Future<T> Function() asking) async {
+    final piece = _Piece(_current, whose, onlyAsks: true);
+    try {
+      return await runZoned(asking, zoneValues: {_piece: piece});
+    } finally {
+      piece.ended = true;
     }
   }
 
@@ -53,24 +130,24 @@ class TheCoreIsSettled {
   /// Something it leaves running afterwards is no longer part of it.
   static bool get isRunningThis {
     for (var p = _current; p != null; p = p.within) {
-      if (!p.ended) return true;
+      if (!p.ended && !p.onlyAsks) return true;
     }
     return false;
   }
 
   static void _begin() {
-    if (_open == 0) {
-      _settled = Completer<void>();
-      _failed = false;
-    }
+    if (_open == 0) _settled = Completer<void>();
     _open++;
   }
 
-  static void _end({required bool worked}) {
-    if (!worked) _failed = true;
-    if (--_open > 0) return;
-    _worked = !_failed;
-    _settled.complete();
+  /// The last start to end says how it went, so a second try counts. One that
+  /// works around others adds nothing to what they said, and one for an identity
+  /// that is no longer open is not asked.
+  static void _end(_Piece piece, {required bool worked}) {
+    if (identical(piece.whose, _identity) && !(worked && piece.hadOneWithin)) {
+      _worked = worked;
+    }
+    if (--_open == 0) _settled.complete();
   }
 
   /// Whether nothing is starting or switching now.
@@ -88,24 +165,30 @@ class TheCoreIsSettled {
     }
   }
 
-  /// False when the start or switch that just finished did not work, in which
-  /// case requests to the agent are refused rather than sent. While one is
-  /// running it still says how the one before went.
+  /// False when the last start or switch to finish did not work, in which case
+  /// requests to the Identity Agent are refused rather than sent.
   static bool get worked => _worked;
 
   /// For tests: back to open and working.
   static void reset() {
     _open = 0;
-    _failed = false;
+    _changing = 0;
+    _identity = Object();
+    _closes.clear();
     _worked = true;
     if (!_settled.isCompleted) _settled.complete();
     _settled = Completer<void>()..complete();
   }
 }
 
-/// One call of [TheCoreIsSettled.during], and the one it was made within.
+/// One call of [TheCoreIsSettled.during], or with [onlyAsks] one of
+/// [TheCoreIsSettled.askingFor], the one it was made within, and the identity it
+/// is for.
 class _Piece {
-  _Piece(this.within);
+  _Piece(this.within, this.whose, {this.onlyAsks = false});
   final _Piece? within;
+  Object? whose;
+  final bool onlyAsks;
+  bool hadOneWithin = false;
   bool ended = false;
 }

@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'dart:ui' show AppExitResponse;
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:agent_client/config/agent_config.dart';
+import 'a_refused_connection.dart';
 import 'the_owner_at_this_computer.dart';
 import 'the_core_renews_its_attestation_on_resume.dart';
 
@@ -33,6 +35,10 @@ class BackendProcessService {
 
   static BackendProcessService? _instance;
   Process? _backendProcess;
+
+  /// The data directory [_backendProcess] was started on.
+  String? _runningOn;
+
   bool _isRunning = false;
   String? _backendPath;
   String? _startupError;
@@ -129,7 +135,12 @@ class BackendProcessService {
   /// The same binary the app starts as its backend, and runs as `keymath`.
   String? bundledCoreBinary() => _findBackendBinary();
 
+  /// The program to start instead of the bundled one, for a test.
+  @visibleForTesting
+  static String? backendBinaryForTest;
+
   String? _findBackendBinary() {
+    if (backendBinaryForTest != null) return backendBinaryForTest;
     final exePath = Platform.resolvedExecutable;
     final exeDir = File(exePath).parent.path;
     final sep = Platform.pathSeparator;
@@ -168,12 +179,17 @@ class BackendProcessService {
     return null;
   }
 
+  /// The installation root instead of the real one, for a test.
+  @visibleForTesting
+  static String? installationRootForTest;
+
   /// Where this app keeps everything on a desktop, namespaced by the
   /// executable name so two apps built on this package don't collide
   /// when run together. THE ONE COPY of this rule: [IdentityProfiles] calls it
   /// rather than repeating it, because two copies that disagree look for an
   /// existing identity where it never was.
   static String desktopInstallationRoot() {
+    if (installationRootForTest != null) return installationRootForTest!;
     final sep = Platform.pathSeparator;
     final home = Platform.environment['HOME'] ??
         Platform.environment['USERPROFILE'] ??
@@ -298,14 +314,71 @@ class BackendProcessService {
     }
   }
 
+  /// How often this core has been stopped, by which a start sees that one came
+  /// while it was under way.
+  int _stops = 0;
+
+  /// How many stops are under way. A core found running then is being ended.
+  int _stopping = 0;
+
+  /// Every data directory this front end took over a core on, or could not end
+  /// one on, and has not seen stopped since. A stop looks in each: which one is
+  /// open can have changed. Those it started itself it ends by their process.
+  final Set<String> _mayRunOn = {};
+
+  /// The core's program while the system is starting it.
+  Future<Process>? _spawning;
+  @visibleForTesting
+  bool get isSpawningForTest => _spawning != null;
+
+  /// What a start answers when the core was stopped while it was under way.
+  bool _wasStopped() {
+    _startupError = 'The Identity Agent was stopped before it was ready.';
+    _appendOutput('[startup] $_startupError');
+    return false;
+  }
+
+  /// The start under way. There is one at a time.
+  Future<bool>? _starting;
+
+  /// Starts the core on this front end's data directory. One at a time: a second
+  /// call waits for the first. Where its program still runs then no other is
+  /// started, and the answer is true, also when that program has not answered
+  /// yet. A stop gives up every start asked for before it, one that waits
+  /// included. A core that a stop is just ending does not count as started.
   Future<bool> start() async {
+    final stops = _stops;
+    while (_starting != null) {
+      try {
+        await _starting;
+      } catch (_) {
+        // Whoever asked for that one hears why.
+      }
+    }
+    try {
+      return await (_starting = _start(stops));
+    } finally {
+      _starting = null;
+    }
+  }
+
+  Future<bool> _start(int stops) async {
     if (!isDesktopPlatform) {
       debugPrint('[BackendProcess] Not a desktop platform, skipping');
       return false;
     }
     TheCoreRenewsItsAttestationOnResume.install();
 
+    if (_stops != stops) return _wasStopped();
+    // Settled here once: the open profile can change while this runs.
+    final dir = _backendDataDir();
     if (_isRunning && _backendProcess != null) {
+      if (_runningOn != dir) {
+        _startupError = 'The Identity Agent of another identity is still running '
+            'here, so this one was not started.';
+        return false;
+      }
+      if (_stopping > 0) return _wasStopped();
       debugPrint('[BackendProcess] Already running (PID: ${_backendProcess!.pid})');
       return true;
     }
@@ -334,8 +407,10 @@ class BackendProcessService {
 
     // A core already running on this profile's data is used, never joined by
     // a second one: two cores on one data directory corrupt it.
-    final already = await useACoreAlreadyRunningHere();
-    if (already == true) return true;
+    final beingEnded = _stopping > 0;
+    final already = await _useACoreAlreadyRunningOn(dir);
+    if (_stops != stops) return _wasStopped();
+    if (already == true) return !beingEnded || _wasStopped();
     if (already == false) {
       _appendOutput('[startup] $_startupError');
       return false;
@@ -374,7 +449,7 @@ class BackendProcessService {
       // default relative "./data" store can't be created. Point it at an
       // absolute, per-app writable location so multiple flavors (oss / Grape ID
       // / Grape ID Org) keep separate state.
-      env['AGENT_DATA_DIR'] = _backendDataDir();
+      env['AGENT_DATA_DIR'] = dir;
       debugPrint('[BackendProcess] AGENT_DATA_DIR: ${env['AGENT_DATA_DIR']}');
       ownTheCoreAboutToStart(env);
       if (entityType != null && entityType!.isNotEmpty) {
@@ -389,14 +464,24 @@ class BackendProcessService {
       debugPrint('[BackendProcess] Working dir: $backendDir');
       debugPrint('[BackendProcess] engine: built in (keri-go)');
 
-      _forgetPort();
-      _backendProcess = await Process.start(
+      if (_stops != stops) return _wasStopped();
+      _forgetPort(dir);
+      final spawning = Process.start(
         _backendPath!,
         [],
         workingDirectory: backendDir,
         environment: env,
       );
+      _spawning = spawning;
+      final Process program;
+      try {
+        program = await spawning;
+      } finally {
+        _spawning = null;
+      }
 
+      _backendProcess = program;
+      _runningOn = dir;
       _isRunning = true;
       debugPrint('[BackendProcess] Started (PID: ${_backendProcess!.pid})');
       _appendOutput('[startup] Go backend started (PID: ${_backendProcess!.pid})');
@@ -420,7 +505,7 @@ class BackendProcessService {
 
       bool processExited = false;
       int? exitCode;
-      _backendProcess!.exitCode.then((code) {
+      program.exitCode.then((code) {
         debugPrint('[BackendProcess] Exited with code: $code');
         _appendOutput('[exit] Backend exited with code: $code');
         processExited = true;
@@ -442,7 +527,8 @@ class BackendProcessService {
         }
       });
 
-      final healthy = await _waitForHealthy(() => processExited, backendDir: backendDir);
+      final healthy = await _waitForHealthy(() => processExited, dataDir: dir);
+      if (_stops != stops) return _wasStopped();
       // Answering is not enough: the core on that port must prove it holds the
       // secret this app gave it before the app sends that secret anywhere.
       if (healthy && !await LocalOwnerSecret.proveTheCoreAt(AgentConfig.coreBaseUrl)) {
@@ -473,7 +559,7 @@ class BackendProcessService {
         await _writeDiagnosticLog(backendDir);
         return false;
       }
-      return true;
+      return _stops == stops || _wasStopped();
     } catch (e) {
       debugPrint('[BackendProcess] Failed to start: $e');
       _appendOutput('[startup] Exception: $e');
@@ -502,12 +588,15 @@ class BackendProcessService {
   /// that this app cannot act for: a core started before it wrote a secret, or
   /// one whose file is stale. Starting a second core on the same data then
   /// would corrupt it, so the person is told to quit the running one instead.
-  Future<bool?> useACoreAlreadyRunningHere() async {
-    final port = _discoverActualPort();
-    if (port == null || !await _answersHealth(port)) return null;
+  Future<bool?> useACoreAlreadyRunningHere() =>
+      _useACoreAlreadyRunningOn(_backendDataDir());
+
+  Future<bool?> _useACoreAlreadyRunningOn(String dir) async {
+    final port = _discoverActualPort(dir);
+    if (port == null || !await _aCoreMayBeOn(port, dir)) return null;
     final previous = AgentConfig.desktopPort;
     AgentConfig.desktopPort = port;
-    if (adoptRunningCoresSecret() &&
+    if (_adoptTheSecretOn(dir) &&
         await LocalOwnerSecret.proveTheCoreAt(AgentConfig.coreBaseUrl)) {
       _appendOutput('[startup] Using the Identity Agent already running on port $port');
       return true;
@@ -519,36 +608,30 @@ class BackendProcessService {
     return false;
   }
 
-  Future<bool> _answersHealth(int port) async {
-    final client = HttpClient()..connectionTimeout = const Duration(milliseconds: 600);
-    try {
-      final req = await client
-          .getUrl(Uri.parse('http://127.0.0.1:$port/api/health'))
-          .timeout(const Duration(milliseconds: 800));
-      final resp = await req.close().timeout(const Duration(milliseconds: 800));
-      await resp.drain<void>();
-      return resp.statusCode == 200;
-    } catch (_) {
-      return false;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
   /// Takes up the secret of a core this app did not start, from the file the
   /// core wrote into its data directory, so this app is that core's owner.
   /// For an app that attaches to a core already running rather than starting
   /// one. Returns whether a secret was found.
-  bool adoptRunningCoresSecret() {
+  bool adoptRunningCoresSecret() => _adoptTheSecretOn(_backendDataDir());
+
+  bool _adoptTheSecretOn(String dir) {
+    final secret = _secretOn(dir);
+    if (secret == null) return false;
+    _mayRunOn.add(dir);
+    LocalOwnerSecret.use(secret);
+    return true;
+  }
+
+  /// The secret the core on [dir] wrote there, or null when there is none.
+  static String? _secretOn(String dir) {
     try {
-      final f = File('${_backendDataDir()}${Platform.pathSeparator}${LocalOwnerSecret.fileName}');
-      if (!f.existsSync()) return false;
+      final f =
+          File('$dir${Platform.pathSeparator}${LocalOwnerSecret.fileName}');
+      if (!f.existsSync()) return null;
       final secret = f.readAsStringSync().trim();
-      if (secret.isEmpty) return false;
-      LocalOwnerSecret.use(secret);
-      return true;
+      return secret.isEmpty ? null : secret;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -557,18 +640,18 @@ class BackendProcessService {
   /// Exposed for the test that locks this in. The rule it protects is easy to
   /// re-break, because the wrong path looks perfectly reasonable.
   @visibleForTesting
-  int? debugDiscoverActualPort() => _discoverActualPort();
+  int? debugDiscoverActualPort() => _discoverActualPort(_backendDataDir());
 
   /// Remove a .port left from an earlier run, so the only one there is the one
   /// the backend about to start writes.
   @visibleForTesting
-  void debugForgetPort() => _forgetPort();
+  void debugForgetPort() => _forgetPort(_backendDataDir());
 
   /// The data directory the backend is told to use, and the .port inside it.
   @visibleForTesting
   String debugBackendDataDir() => _backendDataDir();
   @visibleForTesting
-  String debugPortFilePath() => _portFilePath();
+  String debugPortFilePath() => _portFileIn(_backendDataDir());
 
   // One answer to "where does this backend keep its data", used both to tell
   // the backend and to find the port it writes there. Two answers is how the
@@ -578,18 +661,18 @@ class BackendProcessService {
     return (override != null && override.isNotEmpty) ? override : _resolveDataDir();
   }
 
-  String _portFilePath() => '${_backendDataDir()}${Platform.pathSeparator}.port';
+  static String _portFileIn(String dir) => '$dir${Platform.pathSeparator}.port';
 
-  void _forgetPort() {
+  void _forgetPort(String dir) {
     try {
-      final f = File(_portFilePath());
+      final f = File(_portFileIn(dir));
       if (f.existsSync()) f.deleteSync();
     } catch (e) {
       debugPrint('[BackendProcess] Could not remove an old .port: $e');
     }
   }
 
-  int? _discoverActualPort() {
+  int? _discoverActualPort(String dir) {
     // Looked for where the backend actually writes it, which is its DATA
     // directory — not a fixed path under the backend directory.
     //
@@ -606,7 +689,7 @@ class BackendProcessService {
     // or two ports along, and reported that its own backend had failed to
     // start — on a machine where the only thing wrong was that something else
     // held 5050.
-    final portFile = File(_portFilePath());
+    final portFile = File(_portFileIn(dir));
     try {
       if (portFile.existsSync()) {
         final port = int.tryParse(portFile.readAsStringSync().trim());
@@ -625,7 +708,7 @@ class BackendProcessService {
     return null;
   }
 
-  Future<bool> _waitForHealthy(bool Function() hasProcessExited, {required String backendDir}) async {
+  Future<bool> _waitForHealthy(bool Function() hasProcessExited, {required String dataDir}) async {
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 2);
 
@@ -657,7 +740,7 @@ class BackendProcessService {
 
       // On each attempt, check for the .port file to discover the actual port.
       // Nothing is probed until this backend has written one.
-      final actualPort = _discoverActualPort();
+      final actualPort = _discoverActualPort(dataDir);
       if (actualPort == null) {
         await Future.delayed(const Duration(milliseconds: 500));
         continue;
@@ -723,46 +806,77 @@ class BackendProcessService {
   /// The answer is read from the core, not assumed from the signal: logging out
   /// is reported done only when the port no longer answers. False means a core
   /// still answers on this profile's port, and the caller must say so.
+  ///
+  /// A start that is under way is given up, so its core does not come up after
+  /// this has said that nothing answers.
   Future<bool> stop() async {
-    if (_backendProcess != null) {
-      debugPrint('[BackendProcess] Stopping (PID: ${_backendProcess!.pid})');
-      _backendProcess!.kill(ProcessSignal.sigterm);
+    _stops++;
+    _stopping++;
+    try {
+      return await _stop();
+    } finally {
+      _stopping--;
+    }
+  }
+
+  Future<bool> _stop() async {
+    try {
+      await _spawning;
+    } catch (_) {
+      // It could not be started, so there is nothing to end.
+    }
+    // The one that was being started included.
+    final program = _backendProcess;
+    var stopped = program == null || await _end(program);
+    for (final dir in {..._mayRunOn, _backendDataDir()}) {
+      if (!await stopTheCoreOn(dir)) stopped = false;
+    }
+    return stopped;
+  }
+
+  /// Ends the program this front end began, and says whether its exit was seen.
+  Future<bool> _end(Process program) async {
+    debugPrint('[BackendProcess] Stopping (PID: ${program.pid})');
+    for (final how in [ProcessSignal.sigterm, ProcessSignal.sigkill]) {
+      program.kill(how);
       try {
-        await _backendProcess!.exitCode.timeout(const Duration(seconds: 5));
-      } catch (_) {
-        _backendProcess!.kill(ProcessSignal.sigkill);
+        await program.exitCode.timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        continue;
       }
       _backendProcess = null;
       _isRunning = false;
+      return true;
     }
-    return stopTheCoreOnThisData();
+    return false;
   }
 
-  /// See [stop]. Exposed so a caller that has no process of its own (launch,
-  /// for a locked profile) can end a leftover core.
-  Future<bool> stopTheCoreOnThisData() async {
-    final port = _discoverActualPort();
-    if (port == null || !await _answersHealth(port)) {
-      _forgetPort();
-      return true; // nothing answers on this profile's port
+  /// Ends the core serving the data in [dir], as [stop] does, and no other. A
+  /// caller that has no process of its own (launch, for a locked profile) can
+  /// end a leftover core with it. One that could not be ended is tried again by
+  /// the next [stop].
+  Future<bool> stopTheCoreOn(String dir) async {
+    final stopped = await _endTheCoreOn(dir);
+    stopped ? _mayRunOn.remove(dir) : _mayRunOn.add(dir);
+    return stopped;
+  }
+
+  Future<bool> _endTheCoreOn(String dir) async {
+    final port = _discoverActualPort(dir);
+    if (port == null || !await _aCoreMayBeOn(port, dir)) {
+      _forgetPort(dir);
+      return true; // nothing answers on this directory's port
     }
-    final previous = AgentConfig.desktopPort;
-    AgentConfig.desktopPort = port;
-    var proven = false;
-    try {
-      proven = adoptRunningCoresSecret() &&
-          await LocalOwnerSecret.proveTheCoreAt(AgentConfig.coreBaseUrl);
-    } finally {
-      AgentConfig.desktopPort = previous;
-    }
-    if (!proven) {
+    final secret = _secretOn(dir);
+    if (secret == null ||
+        !await LocalOwnerSecret.isHeldAt('http://127.0.0.1:$port', secret)) {
       _appendOutput('[stop] a core answers on port $port but did not prove it is '
           'this profile\'s, so it was left alone');
       return false;
     }
     final held = (await checkPortConflict(port))?.pid;
     final decided = decideWhichProcessEndsTheCore(
-        holdingThePort: held, fromPidFile: _pidFromPidFile());
+        holdingThePort: held, fromPidFile: _pidFromPidFile(dir));
     if (decided.refusal != null) {
       _appendOutput('[stop] ${decided.refusal} (port $port)');
       return false;
@@ -780,15 +894,62 @@ class BackendProcessService {
         _appendOutput('[stop] could not signal $id: $e');
       }
       for (var i = 0; i < 20; i++) {
-        if (!await _answersHealth(port)) {
-          _forgetPort();
-          _forgetPid();
+        if (!await _somethingListensOn(port)) {
+          _forgetPort(dir);
+          _forgetPid(dir);
           return true;
         }
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
     }
     return false;
+  }
+
+  /// Whether something holds [port]. Only a refused connection says that
+  /// nothing does: one that is slow is still there. Windows takes about two
+  /// seconds to refuse one.
+  Future<bool> _somethingListensOn(int port) async {
+    try {
+      final s = await Socket.connect(InternetAddress.loopbackIPv4, port,
+          timeout: const Duration(seconds: 5));
+      s.destroy();
+      return true;
+    } catch (e) {
+      // Not only a SocketException: a core that is just ending can reset the
+      // connection, and that comes as a bare OSError.
+      return !nobodyWasListening(e);
+    }
+  }
+
+  /// Whether the core of [dir] may be on [port], the one its `.port` names. A
+  /// busy one answers late, and that is not a core stopped. Another program can
+  /// have taken the port since: the process that holds it is then not the one
+  /// in `.pid` and cannot prove the secret, or it does not answer as a core. One
+  /// that takes the question and says nothing can't be told from a busy core, so
+  /// it counts as one.
+  Future<bool> _aCoreMayBeOn(int port, String dir) async {
+    if (!await _somethingListensOn(port)) return false;
+    final filed = _pidFromPidFile(dir);
+    final held = filed == null ? null : (await checkPortConflict(port))?.pid;
+    if (held != null) {
+      if (held == filed) return true;
+      final secret = _secretOn(dir);
+      return secret != null &&
+          await LocalOwnerSecret.isHeldAt('http://127.0.0.1:$port', secret,
+              whenLate: true);
+    }
+    final client = HttpClient();
+    try {
+      final req = await client
+          .getUrl(Uri.parse('http://127.0.0.1:$port/api/health'))
+          .timeout(const Duration(seconds: 5));
+      final resp = await req.close().timeout(const Duration(seconds: 5));
+      return resp.statusCode == 200;
+    } catch (_) {
+      return true;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// Which process is ended to stop a core that answers on this profile's
@@ -818,11 +979,11 @@ class BackendProcessService {
     return (pid: '$held', refusal: null);
   }
 
-  String get _pidFilePath => '${_backendDataDir()}${Platform.pathSeparator}.pid';
+  static String _pidFileIn(String dir) => '$dir${Platform.pathSeparator}.pid';
 
-  String? _pidFromPidFile() {
+  String? _pidFromPidFile(String dir) {
     try {
-      final f = File(_pidFilePath);
+      final f = File(_pidFileIn(dir));
       if (!f.existsSync()) return null;
       final t = f.readAsStringSync().trim();
       return int.tryParse(t) == null ? null : t;
@@ -831,13 +992,13 @@ class BackendProcessService {
     }
   }
 
-  void _forgetPid() {
+  void _forgetPid(String dir) {
     try {
-      final f = File(_pidFilePath);
+      final f = File(_pidFileIn(dir));
       if (f.existsSync()) f.deleteSync();
     } catch (_) {}
   }
 
   @visibleForTesting
-  String debugPidFilePath() => _pidFilePath;
+  String debugPidFilePath() => _pidFileIn(_backendDataDir());
 }

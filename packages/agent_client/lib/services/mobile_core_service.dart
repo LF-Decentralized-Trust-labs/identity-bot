@@ -111,9 +111,10 @@ class MobileCoreService {
     }
   }
 
+  /// Stops the core, whether or not this object started it: the system can end
+  /// a front end's screens and keep its process, and the core in it, for the
+  /// next time it is opened. Stopping one that does not run does nothing.
   Future<void> stopCore() async {
-    if (!_started) return;
-
     LocalOwnerSecret.askTheCoreAgain();
     try {
       await _channel.invokeMethod('stopServer');

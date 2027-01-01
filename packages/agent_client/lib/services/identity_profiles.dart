@@ -144,6 +144,15 @@ class TheCoreDidNotStop implements Exception {
           'out. Quit the app and open it again.';
 }
 
+/// An identity did not open, because another one was opened at the same time.
+class AnotherWasOpenedMeanwhile implements Exception {
+  const AnotherWasOpenedMeanwhile();
+
+  @override
+  String toString() => 'Another identity was opened on this device at the same '
+      'time, so this one was not opened.';
+}
+
 /// The identities on this installation: where each one's data lives, which is
 /// open, and enough about the others to offer them.
 ///
@@ -261,7 +270,46 @@ class IdentityProfiles {
   /// directory is handed to the process that gets spawned; on mobile it is
   /// handed to the embedded core when it starts. Either way the core reads it
   /// once, at start — which is why moving between identities means restarting.
-  static Future<void> startTheActiveOne() async {
+  ///
+  /// A stop waits for every start made here ([_untilNoneIsStarting]). A front
+  /// end on a computer may also start its core itself, with
+  /// [BackendProcessService.start]: stopping gives that one up.
+  ///
+  /// It holds [TheCoreIsSettled] itself, whether or not its caller does. What it
+  /// asks of the core it started is then part of the start and does not wait
+  /// for a log-out, which holds requests too and waits for this start.
+  ///
+  /// One at a time: a second one waits for the first, and then looks afresh at
+  /// which profile is open and whether it is locked.
+  static Future<void> startTheActiveOne() {
+    final before = _starting.lastOrNull;
+    late final Future<void> start;
+    start = TheCoreIsSettled.during(() async {
+      try {
+        await before;
+      } catch (_) {
+        // Whoever asked for that one hears why.
+      }
+      await _startTheActiveOne();
+    }).whenComplete(() => _starting.remove(start));
+    _starting.add(start);
+    return start;
+  }
+
+  /// The starts under way.
+  static final Set<Future<void>> _starting = {};
+
+  /// Run when a start on a computer has looked whether the profile is locked and
+  /// has not begun its program yet. A seam for tests.
+  @visibleForTesting
+  static Future<void> Function()? justBeforeAStart;
+
+  /// How long a stop waits for a start. A front end waits a minute for its
+  /// core to answer. A seam for tests.
+  @visibleForTesting
+  static Duration aStartMayTake = const Duration(seconds: 90);
+
+  static Future<void> _startTheActiveOne() async {
     // A locked profile is not started. Logging out stopped its Identity Agent;
     // starting it again here — on launch, or when the app resumes — would put
     // the identity back within reach of anything on this device that can open
@@ -280,6 +328,7 @@ class IdentityProfiles {
 
     if (onDesktopForTest ?? BackendProcessService.isDesktopPlatform) {
       BackendProcessService.dataDirOverride = dir;
+      await justBeforeAStart?.call();
       if (!await BackendProcessService.instance.start()) {
         throw Exception(BackendProcessService.instance.startupError ??
             'the Identity Agent did not start');
@@ -297,7 +346,7 @@ class IdentityProfiles {
       // app was restarted.
       await pointThisAppAtTheOpenProfilesAgent();
       // Not awaited, as below; adoption hands the list over again.
-      unawaited(handTheCoreTheMeasurementList(CoreService(baseUrl: AgentConfig.agentBaseUrl)));
+      _handOverTheList(CoreService(baseUrl: AgentConfig.agentBaseUrl));
       return;
     }
 
@@ -307,7 +356,7 @@ class IdentityProfiles {
           'no embedded core to start. Set it once at start-up.');
     }
     await core.startCore(dataDir: dir);
-    TheCoreInThisApp.startedOn(dir, bringBack: ensureActiveOneRunning);
+    TheCoreInThisApp.started(bringBack: ensureActiveOneRunning);
     // AFTER it is answering, not merely after it was asked to start. Telling it
     // which half this app runs is a request like any other, and sending it into
     // a core still binding its port spends the whole retry budget before the
@@ -320,8 +369,14 @@ class IdentityProfiles {
     await pointThisAppAtTheOpenProfilesAgent();
     // Not awaited: a slow fetch (up to 10 s per source) must not delay start.
     // Adoption hands the list over again and does wait (CoreService.adoptAgent).
-    unawaited(handTheCoreTheMeasurementList(core.coreClient));
+    _handOverTheList(core.coreClient);
   }
+
+  /// For the identity of the start this is called in, also where it takes longer
+  /// than the start: the core of the next one is not handed it.
+  static void _handOverTheList(CoreService core) =>
+      unawaited(TheCoreIsSettled.askingFor(TheCoreIsSettled.whose,
+          () => handTheCoreTheMeasurementList(core)));
 
   /// Give the core the publisher's list of accepted software, now that it is
   /// answering.
@@ -367,16 +422,22 @@ class IdentityProfiles {
         .whenComplete(() => _ensuring = null);
   }
 
-  /// Waits for a core that is being brought back. Stopping one in the middle
-  /// of its start stops nothing, and leaves it answering afterwards: for an
-  /// identity just logged out, or in the place of the one being opened.
+  /// A start under way, or null when there is none.
+  static Future<void>? get _beingStarted => _ensuring ?? _starting.firstOrNull;
+
+  /// Waits for every core that is being started or brought back. Stopping one in
+  /// the middle of its start stops nothing, and leaves it answering afterwards:
+  /// for an identity just logged out, or in the place of the one being opened.
   ///
   /// Whoever calls this has already marked the profile locked or made another
-  /// one active, so one begun later does not start the core being left.
-  static Future<void> _untilNoneIsBeingBroughtBack() async {
-    for (var running = _ensuring; running != null; running = _ensuring) {
+  /// one active, and every start looks at both first: one begun later does not
+  /// start the core being left.
+  static Future<void> _untilNoneIsStarting() async {
+    while (true) {
+      final running = _beingStarted;
+      if (running == null) return;
       try {
-        await running.timeout(const Duration(seconds: 60));
+        await running.timeout(aStartMayTake);
       } on TimeoutException {
         throw const TheCoreDidNotStop();
       } catch (_) {
@@ -401,15 +462,22 @@ class IdentityProfiles {
   /// Stops the Identity Agent serving whatever was open and starts it against
   /// the new directory. Nothing is deleted and nothing is unenrolled — the
   /// identity being left is exactly where it was, and can be returned to.
+  ///
+  /// Throws [AnotherWasOpenedMeanwhile] where another was opened before this
+  /// ended, and this one is not the open one.
   static Future<void> switchTo(String profileId) async {
-    await ProfileScope.setActive(profileId);
-    // The Identity Agent this app talks to belongs to the profile being left.
-    // Let go of it here and not when the next one is known: a start that fails,
-    // or a check that refuses, would otherwise leave the new profile's requests
-    // going to the previous profile's Identity Agent.
-    stopPointingThisProcessAnywhere();
-    await _stopAndVerify();
-    await startTheActiveOne();
+    await TheCoreIsSettled.toAnotherIdentity(() async {
+      await ProfileScope.setActive(profileId);
+      // The Identity Agent this front end talks to belongs to the profile being
+      // left. Let go of it here and not when the next one is known: a start that
+      // fails, or a check that refuses, would otherwise leave the new profile's
+      // requests going to the previous profile's Identity Agent.
+      stopPointingThisProcessAnywhere();
+      await _stopAndVerify();
+    }, startTheActiveOne);
+    if (await ProfileScope.activeId() != profileId) {
+      throw const AnotherWasOpenedMeanwhile();
+    }
     debugPrint('[profiles] now on $profileId');
   }
 
@@ -531,6 +599,7 @@ class IdentityProfiles {
   /// of [error] goes to the log, not to the person.
   static String couldNotOpenBecause(Object error, {String what = 'identity'}) {
     debugPrint('[profiles] could not open: $error');
+    if (error is AnotherWasOpenedMeanwhile) return '$error';
     return 'Could not open this $what: its Identity Agent did not start or '
         'did not answer. Try again, or quit the app and open it again.';
   }
@@ -561,7 +630,11 @@ class IdentityProfiles {
     String? name,
     Uint8List? picture,
   }) =>
-      _oneAtATime(() => _lockTheOpenOne(aid: aid, name: name, picture: picture));
+      // Requests are held until the core has stopped, as for a switch: one made
+      // earlier that is still waiting is refused, and not sent to a core that is
+      // about to stop.
+      _oneAtATime(() => TheCoreIsSettled.toAnotherIdentity(
+          () => _lockTheOpenOne(aid: aid, name: name, picture: picture)));
 
   static Future<void> _lockTheOpenOne({
     String? aid,
@@ -594,7 +667,10 @@ class IdentityProfiles {
   /// Forget what is queued, so a test that left an operation waiting for ever
   /// (a core that never answers) does not hold up the tests after it.
   @visibleForTesting
-  static void forgetWhatIsQueuedForTest() => _serial = Future<void>.value();
+  static void forgetWhatIsQueuedForTest() {
+    _serial = Future<void>.value();
+    _starting.clear();
+  }
 
   static Future<T> _oneAtATime<T>(Future<T> Function() work) {
     final done = Completer<T>();
@@ -669,7 +745,12 @@ class IdentityProfiles {
   /// [TheCoreDidNotStop] when a stop throws or a core still answers.
   static Future<void> _stopAndVerify() async {
     try {
-      await _untilNoneIsBeingBroughtBack();
+      if (coreStopper == null &&
+          (onDesktopForTest ?? BackendProcessService.isDesktopPlatform)) {
+        if (!await _stopTheProgram()) throw const TheCoreDidNotStop();
+        return;
+      }
+      await _untilNoneIsStarting();
       if (!await _stopWhateverIsRunning()) throw const TheCoreDidNotStop();
     } on TheCoreDidNotStop {
       rethrow;
@@ -709,11 +790,14 @@ class IdentityProfiles {
       // it: whatever happened in between, only this one is open.
       final stillOpen = await _markLocked(except: profileId);
       if (stillOpen != null) throw TheCoreDidNotStop.notMarked('$stillOpen');
-    } catch (_) {
+    } catch (e) {
       if (locked) {
         await marker.parent.create(recursive: true);
         await marker.writeAsString(DateTime.now().toUtc().toIso8601String());
       }
+      // The one opened meanwhile has stopped the core of this one, and has its
+      // own.
+      if (e is AnotherWasOpenedMeanwhile) rethrow;
       // A core switchTo already started must not be left answering for a
       // profile that is marked locked.
       try {
@@ -881,18 +965,40 @@ class IdentityProfiles {
     return true;
   }
 
+  /// On a computer, where the core is a program of its own: ends it, a start
+  /// that is under way included, and says whether nothing answers afterwards.
+  /// Only a stop that nothing was starting beside is believed, because a start
+  /// can bring up another core.
+  static Future<bool> _stopTheProgram() async {
+    final trying = Stopwatch()..start();
+    while (true) {
+      final starting = _beingStarted;
+      final stopped = await _endThisAppsCore();
+      if (starting == null) return stopped;
+      if (trying.elapsed > aStartMayTake) return false;
+      try {
+        await starting.timeout(const Duration(seconds: 5));
+      } catch (_) {
+        // Given up, still going or failed: the next stop tells.
+      }
+    }
+  }
+
+  /// Ends the core on every directory this front end used one on, which for one
+  /// that starts it itself need not be the open profile's, and one left on the
+  /// open profile's.
+  static Future<bool> _endThisAppsCore() async {
+    final stopped = await BackendProcessService.instance.stop();
+    final dir = Directory(await dataDirectoryForActive());
+    return await _endTheCoreOn(dir) && stopped;
+  }
+
   /// Whether nothing answers afterwards.
   static Future<bool> _stopWhateverIsRunning() async {
     final stopper = coreStopper;
     if (stopper != null) {
       await stopper();
       return true;
-    }
-    if (BackendProcessService.isDesktopPlatform) {
-      // By the profile's data directory, so a core this app adopted rather than
-      // spawned is ended too — see [BackendProcessService.stop].
-      BackendProcessService.dataDirOverride ??= await dataDirectoryForActive();
-      return BackendProcessService.instance.stop();
     }
     final core = mobileCore;
     if (core == null) return true;
@@ -1149,13 +1255,7 @@ class IdentityProfiles {
     if (!BackendProcessService.isDesktopPlatform || coreStopper != null) {
       return false;
     }
-    final before = BackendProcessService.dataDirOverride;
-    BackendProcessService.dataDirOverride = dataDir.path;
-    try {
-      return await BackendProcessService.instance.stopTheCoreOnThisData();
-    } finally {
-      BackendProcessService.dataDirOverride = before;
-    }
+    return BackendProcessService.instance.stopTheCoreOn(dataDir.path);
   }
 
   /// Where a single-directory installation kept its identity. An app whose

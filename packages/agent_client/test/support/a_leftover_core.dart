@@ -1,7 +1,8 @@
 // A stand-in for a core an earlier run left behind: answers /api/health and
 // proves it holds the secret kept in its data directory, writes .port and
 // .pid beside it, and goes on until it is signalled. Run by a test as a
-// separate process, so ending it is the real thing.
+// separate process, so ending it is the real thing. While a file `busy` is in
+// its data directory it answers late, as a core with much to do does.
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,6 +18,9 @@ Future<void> main(List<String> args) async {
     exit(0);
   });
   await for (final req in server) {
+    while (File('$dir/busy').existsSync()) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     if (req.uri.path == '/api/local-owner/proof') {
       final nonce = req.uri.queryParameters['nonce'] ?? '';
       final mac = Hmac(sha256, utf8.encode(secret)).convert(utf8.encode(
