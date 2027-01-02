@@ -201,7 +201,7 @@ func TestTheEdgeLookupAcceptsAppSchemas(t *testing.T) {
 		}
 	}
 	s, appAID, _ := provisionedApp(t)
-	since, ok := s.firstEdgedIssuance()
+	since, ok, _ := s.firstEdgedIssuance()
 	if !ok || since.IsZero() {
 		t.Fatal("an issued App Grant is not found as the first edged issuance")
 	}
@@ -270,7 +270,7 @@ func TestAnOlderEdgedGrantCountsAsTheFirstEdgedIssuance(t *testing.T) {
 	s := appWorld(t)
 	older := inTheRegistryNaming(t, s, schemas.AIAgentGrantV11.Schema.SAID, "EHolder", map[string]any{"name": "Helper"}, nil)
 	at := issuedAt(older)
-	since, ok := s.firstEdgedIssuance()
+	since, ok, _ := s.firstEdgedIssuance()
 	if !ok || since.IsZero() {
 		t.Fatal("an issued 1.1.0 grant is not found as the first edged issuance")
 	}

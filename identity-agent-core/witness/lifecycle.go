@@ -2,6 +2,7 @@ package witness
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 )
@@ -121,12 +122,12 @@ func (s *Service) RecordContactCapability(contactAID, backendType, witnessKey, e
 // correctly reported as unwitnessed, and that is a smaller problem than one
 // that names observers whose receipts nobody can check — in an event that can
 // never be amended.
-func (s *Service) WitnessesForNewIdentity(kind AidKind, aid string) (keys []string, toad int) {
-	proposed, toad := s.ProposedWitnessesForNewIdentity(kind, aid)
+func (s *Service) WitnessesForNewIdentity(kind AidKind, aid string) (keys []string, toad int, err error) {
+	proposed, toad, err := s.ProposedWitnessesForNewIdentity(kind, aid)
 	for _, w := range proposed {
 		keys = append(keys, w.Key)
 	}
-	return keys, toad
+	return keys, toad, err
 }
 
 // ProposedWitness is a witness to designate in an inception event: the key an
@@ -141,9 +142,9 @@ type ProposedWitness struct {
 // ProposedWitnessesForNewIdentity is WitnessesForNewIdentity with where each
 // witness is reached, for a signer that confirms them itself before it names
 // them.
-func (s *Service) ProposedWitnessesForNewIdentity(kind AidKind, aid string) (proposed []ProposedWitness, toad int) {
-	p := s.ProposeWitnessesForNewIdentity(kind, aid)
-	return p.Witnesses, p.Toad
+func (s *Service) ProposedWitnessesForNewIdentity(kind AidKind, aid string) (proposed []ProposedWitness, toad int, err error) {
+	p, err := s.ProposeWitnessesForNewIdentity(kind, aid)
+	return p.Witnesses, p.Toad, err
 }
 
 // WitnessProposal is what a new identity would designate, and what it would
@@ -163,14 +164,16 @@ const AddWitnessLater = "A witness can be added later by a rotation that adds it
 	"once the service answers as the identity it is pinned to."
 
 // ProposeWitnessesForNewIdentity is ProposedWitnessesForNewIdentity that also
-// reports the candidates it left out and why.
-func (s *Service) ProposeWitnessesForNewIdentity(kind AidKind, aid string) WitnessProposal {
+// reports the candidates it left out and why. An error means that the witnesses are
+// not known, not that there are none: whoever founds an identity stops there, since
+// one founded without witnesses stays so until a rotation adds them.
+func (s *Service) ProposeWitnessesForNewIdentity(kind AidKind, aid string) (WitnessProposal, error) {
 	if s == nil {
-		return WitnessProposal{}
+		return WitnessProposal{}, nil
 	}
 	candidates, err := s.enrolledWitnesses(kind, aid)
 	if err != nil {
-		return WitnessProposal{}
+		return WitnessProposal{}, fmt.Errorf("the witnesses for a new identity could not be read: %w", err)
 	}
 	// Confirmed against the services themselves, not taken from the registry on
 	// trust. What goes into an inception event cannot be corrected later.
@@ -181,7 +184,7 @@ func (s *Service) ProposeWitnessesForNewIdentity(kind AidKind, aid string) Witne
 	for _, t := range targets {
 		p.Witnesses = append(p.Witnesses, ProposedWitness{Key: t.WitnessKey, Address: witnessRoot(t)})
 	}
-	return p
+	return p, nil
 }
 
 // peerWitnessAllowed reports whether a contact may act as a peer witness for

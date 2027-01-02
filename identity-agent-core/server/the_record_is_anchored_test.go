@@ -385,6 +385,22 @@ func TestARecordIdentityLeftPartlyMadeIsRepaired(t *testing.T) {
 	}
 }
 
+// A key log that cannot be read does not say the record identity was never made, so
+// what is kept of it stays.
+func TestARecordIdentityStaysWhereItsKeyLogCannotBeRead(t *testing.T) {
+	s := recordWorld(t)
+	if err := s.saveRecordIdentity(recordIdentityRecord{AID: "EMade", Index: 10000001, Pending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DataStore.(*store.SQLiteStore).DB().Exec(`ALTER TABLE kel RENAME TO kel_away`); err != nil {
+		t.Fatal(err)
+	}
+	s.repairRecordIdentity()
+	if got, ok, err := s.loadRecordIdentity(); err != nil || !ok || !got.Pending {
+		t.Errorf("what was kept is %+v, %v (%v)", got, ok, err)
+	}
+}
+
 // With no witnesses named, the report says the anchors are not held outside.
 func TestAnchorsWithNoWitnessesSaySo(t *testing.T) {
 	s := recordWorld(t)

@@ -352,6 +352,9 @@ func ExportTableJSON(db *sql.DB, table string) ([]byte, error) {
 		}
 		result = append(result, row)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading %s broke off: %w", table, err)
+	}
 	return json.Marshal(result)
 }
 

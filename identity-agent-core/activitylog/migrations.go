@@ -152,7 +152,8 @@ CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
 					return true
 				}
 			}
-			return false
+			// A list that broke off does not say the column is gone.
+			return rows.Err() != nil
 		},
 		SQL: `
 ALTER TABLE apps RENAME COLUMN docker_image TO container_image;

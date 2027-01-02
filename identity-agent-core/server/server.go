@@ -2106,7 +2106,10 @@ func (s *CoreServer) handleInception(w http.ResponseWriter, r *http.Request) {
 		toad      int
 	)
 	if s.WitnessService != nil {
-		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindRoot, "")
+		if witnesses, toad, err = s.WitnessService.WitnessesForNewIdentity(witness.AidKindRoot, ""); err != nil {
+			writeError(w, http.StatusInternalServerError, "Could not choose this identity's witnesses", err.Error())
+			return
+		}
 		if len(witnesses) == 0 {
 			log.Printf("[identity-agent-core] INCEPTION: no designatable witnesses, so this " +
 				"identity is founded unwitnessed")
@@ -5069,11 +5072,19 @@ func (s *CoreServer) handleGetAlerts(w http.ResponseWriter, r *http.Request) {
 
 	pendingReqs, err := s.DataStore.GetPendingRequests()
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read alerts", err.Error())
+		return
+	}
+	if pendingReqs == nil {
 		pendingReqs = []store.PendingRequest{}
 	}
 
 	pendingCreds, err := s.DataStore.GetCredentialsFiltered("", "pending_inbound")
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read alerts", err.Error())
+		return
+	}
+	if pendingCreds == nil {
 		pendingCreds = []store.CredentialRecord{}
 	}
 
@@ -5086,7 +5097,11 @@ func (s *CoreServer) handleGetAlerts(w http.ResponseWriter, r *http.Request) {
 	// "count" keeps its old meaning — the contacts count, not a total. No client
 	// reads it (each computes its own sum), but one constructs AlertsResponse
 	// with it as a required argument, so removing it breaks a build for nothing.
-	notifications := s.unreadNotifications()
+	notifications, err := s.unreadNotifications()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read alerts", err.Error())
+		return
+	}
 
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
 		"alerts":              s.viewsOfContacts(contacts),

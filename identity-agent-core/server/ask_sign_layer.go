@@ -156,7 +156,10 @@ func (s *CoreServer) foundPairwise(m pairwiseMint) (aid, oobi string, key ed2551
 		// is pinned to, over the network. If a restore replaced this
 		// machine's own seed meanwhile, the keys above are from a seed no
 		// longer stored, and nothing is made from them.
-		witnesses, toad = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, keys.PublicKey)
+		var werr error
+		if witnesses, toad, werr = s.WitnessService.WitnessesForNewIdentity(witness.AidKindPairwise, keys.PublicKey); werr != nil {
+			return "", "", nil, werr
+		}
 		if now, lerr := secureenclave.LoadRootSeed(s.DataDir); lerr != nil || !bytes.Equal(now, rootSeed) {
 			return "", "", nil, fmt.Errorf("this Identity Agent's root seed changed while a pairwise " +
 				"identifier was being made from it, so none was made; ask again")

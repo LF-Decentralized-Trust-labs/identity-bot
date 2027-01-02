@@ -341,7 +341,12 @@ func (s *CoreServer) repairRecordIdentity() {
 	if err != nil || !ok || !rec.Pending || s.DataStore == nil {
 		return
 	}
-	events, _ := s.DataStore.GetEvents(rec.AID)
+	events, err := s.DataStore.GetEvents(rec.AID)
+	if err != nil {
+		// Not known to be without a key log, so nothing is removed.
+		log.Printf("[record] whether the record identity %s was made cannot be read: %v", rec.AID, err)
+		return
+	}
 	if len(events) > 0 {
 		rec.Pending = false
 		if err := s.saveRecordIdentity(rec); err != nil {
