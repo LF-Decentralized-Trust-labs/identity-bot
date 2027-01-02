@@ -12,6 +12,7 @@ import 'package:ed25519_edwards/ed25519_edwards.dart' as ed;
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
+import 'a_temporary_folder.dart';
 import 'a_witness.dart';
 import 'the_core.dart';
 
@@ -213,7 +214,7 @@ Future<void> handTheSeedTo(String base, Uint8List seed) async {
 /// (`TestCommitAsABuildBeforeTheSeedRuleDid`). A development build, so it reads
 /// a root seed a development core stored.
 Future<String> buildTheEarlierBuildsCommit() async {
-  final dir = await Directory.systemTemp.createTemp('earlier-build-commit');
+  final dir = await aTemporaryFolder('earlier-build-commit');
   final bin = '${dir.path}/server.test${Platform.isWindows ? '.exe' : ''}';
   final built = await Process.run(
       'go',
@@ -226,6 +227,7 @@ Future<String> buildTheEarlierBuildsCommit() async {
         bin,
         './server'
       ],
+      environment: {'GOTMPDIR': dir.path},
       workingDirectory: '../../identity-agent-core');
   if (built.exitCode != 0) {
     fail('the tool could not be built for this test: ${built.stderr}');
@@ -337,11 +339,12 @@ class ACore {
 /// reached at) to the identities it founds, as a core with those witnesses in
 /// its registry does, and none by default: the registry that ships with the
 /// core names witnesses on the internet, which a test does not reach. A core
-/// confirms who answers at an address before it proposes it.
+/// confirms who answers at an address before it proposes it. Its data is kept in
+/// [dataDir], or in a temporary folder that goes when the test ends, once the
+/// core has stopped.
 Future<ACore> anotherCore(String bin, KeyMath km,
     {Directory? dataDir, List<AWitness> witnesses = const []}) async {
-  final data =
-      dataDir ?? await Directory.systemTemp.createTemp('witnessed-core-data');
+  final data = dataDir ?? await aTemporaryFolder('core-data');
   {
     // The operator's own registry file, which replaces the shipped entry of
     // the same id (and with it the shipped witnesses).
