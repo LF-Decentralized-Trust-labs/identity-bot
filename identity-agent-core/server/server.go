@@ -200,6 +200,8 @@ type CoreServer struct {
 	// background is the work started and not waited for inline; Stop
 	// cancels it and waits for it before closing the store.
 	background backgroundWork
+	// issuersAsked is the one pass asking issuers about credentials received.
+	issuersAsked issuersAsked
 	// lifecycle is held for the whole of Start and of Stop, so neither can
 	// begin while the other is under way. Stop cannot hold mu while it waits,
 	// because the work it waits for takes mu. Taken before mu, never after
@@ -2923,10 +2925,19 @@ func (s *CoreServer) handleGetCredentials(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "Failed to read credentials", err.Error())
 		return
 	}
+	views, err := s.viewsOfCredentials(creds)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read credentials", err.Error())
+		return
+	}
+	if status == "valid" {
+		views = slices.DeleteFunc(views, func(v credentialView) bool { return v.refused })
+	}
+	s.askTheIssuers() // about those due, for a device that slept through its ticks
 
 	jsonreply.Write(w, http.StatusOK, map[string]interface{}{
-		"credentials": creds,
-		"count":       len(creds),
+		"credentials": views,
+		"count":       len(views),
 	})
 }
 
@@ -2941,7 +2952,12 @@ func (s *CoreServer) handleGetCredential(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "Credential not found", said)
 		return
 	}
-	jsonreply.Write(w, http.StatusOK, cred)
+	views, err := s.viewsOfCredentials([]store.CredentialRecord{*cred})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read credential", err.Error())
+		return
+	}
+	jsonreply.Write(w, http.StatusOK, views[0])
 }
 
 // detectCredentialFormat implements server-side format auto-detection so the
@@ -3015,6 +3031,12 @@ func (s *CoreServer) handleReceiveCredential(w http.ResponseWriter, r *http.Requ
 		holderAID = h
 	}
 
+	// Taking in by hand one that waits accepts it.
+	if err := s.whyNotPresented(said); err != nil {
+		writeCredentialRefused(w, "Credential not taken in", err)
+		return
+	}
+
 	record := store.CredentialRecord{
 		SAID:      said,
 		HolderAID: holderAID,
@@ -3032,6 +3054,7 @@ func (s *CoreServer) handleReceiveCredential(w http.ResponseWriter, r *http.Requ
 	}
 	if written {
 		s.notifyBackupEvent(backup.EventCredential)
+		s.askTheIssuers()
 	}
 	// One held already keeps the status it had.
 	held, err := s.DataStore.GetCredential(said)
@@ -3058,7 +3081,8 @@ func writeCredentialRefused(w http.ResponseWriter, title string, err error) {
 		code = http.StatusNotFound
 	case errors.Is(err, store.ErrAnotherCredentialHeld), errors.Is(err, store.ErrCredentialNotWaiting),
 		errors.Is(err, store.ErrCredentialRecordStays), errors.Is(err, store.ErrCredentialNotIssuedHere),
-		errors.Is(err, store.ErrNotInItsIssuersLog), errors.Is(err, store.ErrIssuersLogNotRead):
+		errors.Is(err, store.ErrNotInItsIssuersLog), errors.Is(err, store.ErrIssuersLogNotRead),
+		errors.Is(err, errIssuerWithdrewIt), errors.Is(err, errIssuerNeverIssuedIt):
 		code = http.StatusConflict
 	}
 	log.Printf("[credential] %s: %v", title, err)
@@ -3107,6 +3131,10 @@ func (s *CoreServer) handleDeleteCredential(w http.ResponseWriter, r *http.Reque
 // (status=received). One accepted already is answered the same.
 func (s *CoreServer) handleAcceptCredential(w http.ResponseWriter, r *http.Request) {
 	said := chi.URLParam(r, "said")
+	if err := s.whyNotPresented(said); err != nil {
+		writeCredentialRefused(w, "Failed to accept credential", err)
+		return
+	}
 	if err := s.DataStore.AcceptCredential(said); err != nil {
 		writeCredentialRefused(w, "Failed to accept credential", err)
 		return
@@ -3284,6 +3312,11 @@ func (s *CoreServer) handlePresentCredential(w http.ResponseWriter, r *http.Requ
 	}
 	if req.AcdcSaid == "" || req.HolderAid == "" {
 		writeError(w, http.StatusBadRequest, "Missing required fields", "acdc_said and holder_aid are required")
+		return
+	}
+
+	if err := s.whyNotPresented(req.AcdcSaid); err != nil {
+		writeCredentialRefused(w, "Credential not presented", err)
 		return
 	}
 
@@ -4374,6 +4407,11 @@ func (s *CoreServer) handlePublicCredentialServe(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusNotFound, "Credential not found", fmt.Sprintf("No credential found for SAID: %s", said))
 		return
 	}
+	if s.whyNotPresented(said) != nil {
+		// The same answer as for none: whoever asks is not told that one is held.
+		writeError(w, http.StatusNotFound, "Credential not found", fmt.Sprintf("No credential found for SAID: %s", said))
+		return
+	}
 
 	acceptHeader := r.Header.Get("Accept")
 	if strings.Contains(acceptHeader, "text/html") && !arrivedByRelay(r) {
@@ -5076,6 +5114,11 @@ func (s *CoreServer) handleGetAlerts(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		pendingCreds = []store.CredentialRecord{}
 	}
+	pendingViews, err := s.viewsOfCredentials(pendingCreds)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to read credentials", err.Error())
+		return
+	}
 
 	// Notifications are added as a NEW top-level key rather than folded into
 	// any existing one. Every client decodes this response leniently and ignores
@@ -5093,7 +5136,7 @@ func (s *CoreServer) handleGetAlerts(w http.ResponseWriter, r *http.Request) {
 		"count":               len(contacts),
 		"pending_requests":    pendingReqs,
 		"pending_count":       len(pendingReqs),
-		"pending_credentials": pendingCreds,
+		"pending_credentials": pendingViews,
 		"pending_cred_count":  len(pendingCreds),
 		"notifications":       notifications,
 		"notification_count":  len(notifications),

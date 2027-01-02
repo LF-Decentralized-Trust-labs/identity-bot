@@ -76,8 +76,15 @@ func (s *CoreServer) initLoginHandler() error {
 		if err != nil {
 			return nil
 		}
+		answers, err := s.DataStore.IssuerAnswers()
+		if err != nil {
+			return nil
+		}
 		out := make([]login.PresentedCredential, 0, len(recs))
 		for _, c := range recs {
+			if refusedByItsIssuer(answers[c.SAID]) != nil {
+				continue // withdrawn by its issuer, or never issued by it
+			}
 			out = append(out, login.PresentedCredential{
 				SAID:        c.SAID,
 				SchemaSAID:  c.SchemaSAID,

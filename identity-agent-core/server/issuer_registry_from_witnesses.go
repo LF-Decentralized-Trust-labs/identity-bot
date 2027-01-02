@@ -197,6 +197,9 @@ func catchUpKeyLog(client *http.Client, issuer string, kel []map[string]interfac
 // third is the issuer's key log as it now stands: the one given, or a longer
 // one this check verified, which the caller must check the credential against
 // (a revocation anchored after the log it held is sealed only in the longer).
+// The fourth is whether as many witnesses as that key log requires hold it as far
+// as it goes and agree on the credential: only then does its having no seal of
+// the credential say anything.
 //
 // THE KEY LOG THIS IS CHECKED AGAINST IS CAUGHT UP FIRST. The verifier's copy
 // of the issuer's key log is only as new as the last time anything refreshed
@@ -216,10 +219,10 @@ func catchUpKeyLog(client *http.Client, issuer string, kel []map[string]interfac
 // the blinded registry service (T-inv-6, section 4) and reads a witness
 // directly only when that service cannot be reached. That is why the question
 // below reveals as little as it does (see the top of this file).
-func (s *CoreServer) registryLogFromWitnesses(client *http.Client, issuer, registry, credential string, issuerKel []map[string]interface{}) ([]string, *telDuplicity, []map[string]interface{}) {
+func (s *CoreServer) registryLogFromWitnesses(client *http.Client, issuer, registry, credential string, issuerKel []map[string]interface{}) ([]string, *telDuplicity, []map[string]interface{}, bool) {
 	kelRaw := keyLogBytes(issuerKel)
 	if len(kelRaw) == 0 {
-		return nil, nil, issuerKel
+		return nil, nil, issuerKel, false
 	}
 	kel := issuerKel
 	pool := witness.FindableWitnesses()
@@ -260,7 +263,7 @@ func (s *CoreServer) registryLogFromWitnesses(client *http.Client, issuer, regis
 	lastSN := keyLogSN(kelRaw)
 	for _, a := range answers {
 		if a.ans.LatestKelSN > lastSN {
-			return nil, nil, kel // holds the key log further than could be verified: not checked
+			return nil, nil, kel, false // holds the key log further than could be verified: not checked
 		}
 	}
 
@@ -360,16 +363,20 @@ func (s *CoreServer) registryLogFromWitnesses(client *http.Client, issuer, regis
 			dup = &telDuplicity{Issuer: issuer, WitnessKey: strings.Join(keys, ","), Conflict: true,
 				Reason: "the witnesses disagree on the credential's registry log or on how far the key log goes"}
 		}
-		return nil, dup, kel
+		return nil, dup, kel, false
 	}
 	need := keyLogToad(kelRaw)
+	level := false
 	for _, group := range byLog {
-		if len(group) >= need && group[0].complete {
-			return group[0].events, dup, kel
+		if len(group) >= need {
+			level = true
+			if group[0].complete {
+				return group[0].events, dup, kel, level
+			}
 		}
 	}
 	// A good log from one witness does not erase what another served.
-	return nil, dup, kel
+	return nil, dup, kel, level
 }
 
 // keyLogToad is the number of the issuer's witnesses that must agree, from its

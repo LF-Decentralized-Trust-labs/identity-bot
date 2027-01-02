@@ -1027,6 +1027,10 @@ type Store interface {
 	// A registry event this identity made waits in an outbox until its
 	// witnesses have it (see TELPush). Enqueuing one already waiting changes
 	// nothing.
+	// KeepIssuerAnswer keeps what an issuer's records say of a credential held,
+	// and IssuerAnswers is all that is kept, by the credential's identifier.
+	KeepIssuerAnswer(a IssuerAnswer) error
+	IssuerAnswers() (map[string]IssuerAnswer, error)
 	EnqueueTELPush(p TELPush) error
 	// PendingTELPushes are the events still waiting, whether or not they are due,
 	// at most limit of them, taken fairly: the oldest of every issuer in turn, so
@@ -2102,7 +2106,7 @@ func (s *FileStore) ResetAll() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	files := []string{"identity.json", "kel.json", "contacts.json", "settings.json", "pending_requests.json", "profile.json", "endpoint.json", "contact_kels.json", "credentials.json", "credential_schemas.json", "presentations.json", "witness_receipts.json", "service_credentials.enc"}
+	files := []string{"identity.json", "kel.json", "contacts.json", "settings.json", "pending_requests.json", "profile.json", "endpoint.json", "contact_kels.json", "credentials.json", "credential_issuer_answers.json", "credential_schemas.json", "presentations.json", "witness_receipts.json", "service_credentials.enc"}
 	for _, f := range files {
 		path := filepath.Join(s.dir, f)
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

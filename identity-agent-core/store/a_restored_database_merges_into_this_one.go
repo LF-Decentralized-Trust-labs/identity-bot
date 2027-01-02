@@ -714,6 +714,14 @@ func copyTable(ctx context.Context, tx *sql.Tx, conn *sql.Conn, name string, isS
 			return fmt.Errorf("restore the owner_rotation_signatures table: %w", err)
 		}
 		return nil
+	case "credential_issuer_answers":
+		// Only for a credential nothing is known of here: what this device was
+		// told is at least as new. An older "issued" says so by its own time.
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			`INSERT OR IGNORE INTO main.credential_issuer_answers (%s) SELECT %s FROM restored.credential_issuer_answers`, cols, cols)); err != nil {
+			return fmt.Errorf("restore the credential_issuer_answers table: %w", err)
+		}
+		return nil
 	case "relationship_counters":
 		// A counter never goes back: the higher of the two stands, so a
 		// restore in place cannot hand out an index a second time.

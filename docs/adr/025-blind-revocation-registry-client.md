@@ -77,3 +77,27 @@ Two mitigations cover the availability gap and the centralization concern:
 - Verification: `identity-agent-core/brr/verify.go` (`CheckRevocation`, `VerifyLocally`, status constants) and `merkle.go` (`BulkProof`, subtree-to-root composition).
 - End-to-end issue→blind-revoke→verify path: `identity-agent-core/brr/steel_thread_test.go`.
 - Provider discovery uses the issuer's published service endpoints (issuer KEL / OOBI); the local TEL is treated as the authoritative revocation record.
+
+---
+
+## Amendment 1: a credential received is asked of its issuer, by its holder too
+
+**Date:** 2026-12-30
+
+A holder's Identity Agent keeps credentials that somebody sent it, and shows them as from the issuer they name. It checks that itself, the way a verifier does: against the issuer's signed key log and the registry log the issuer's witnesses serve (`identity-agent-core/server/a_received_credential_is_asked_of_its_issuer.go`).
+
+1. **The person never waits for it.** The issuer is asked in the background, when the credential arrives and again later. A credential whose issuer could not be asked is kept, is said to be not checked, and may be accepted and presented.
+2. **Each answer is kept with its time** (`credential_issuer_answers`), and is given with the credential as `issuer_status` and `issuer_checked_at`:
+
+   | `issuer_status` | When | Accepted and presented |
+   |---|---|---|
+   | `checked` | The issuer's key log seals the issuance and no later event of it, as many witnesses as that log requires hold it as far as it goes, and that was found within the last two days | Yes |
+   | `not checked: …`, with the reason | Nothing could be learned, or the last answer is older than two days. Where the issuer's key log, as held here, has no seal of the credential, that is the reason given | Yes |
+   | `possible duplicity: …` | The key log seals the credential, and a witness of the issuer serves a registry log that the key log does not seal, or the witnesses disagree | Yes |
+   | `cannot be checked: its issuer has no witnesses` | The issuer's key log seals the credential and names no witness, so nobody can say whether it was withdrawn since | Yes |
+   | `withdrawn by its issuer` | The key log seals an event of the credential after its issuance, or the registry log holds its revocation | No, for good |
+   | `never issued: …` | As many witnesses as the key log requires hold it as far as it goes, it seals nothing of the credential, and that is so again a day after it was first seen | No, unless a later look finds it |
+
+3. **"Never issued" waits a day** because an issuer may hand over a credential before its witnesses have the issuance, and sends that again after gaps of up to six hours. A genuine credential whose issuer is away for longer is refused until the issuer's key log, as its witnesses hold it, seals it.
+4. **How often it is asked.** Once a day for a credential that was issued or never issued, never again for one withdrawn. While nothing is learned: after five minutes, doubling to six hours.
+5. **What the witnesses learn** is that somebody asks for the issuer's whole registry log. The request names no credential and no holder.

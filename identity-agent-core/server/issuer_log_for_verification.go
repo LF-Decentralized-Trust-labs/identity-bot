@@ -80,6 +80,10 @@ type issuanceLog struct {
 	// one given, or a longer one verified while asking the witnesses, which the
 	// caller must use in place of the one it passed.
 	issuerKel []map[string]interface{}
+	// witnessesAsked is whether the issuer's witnesses were asked for this log,
+	// and witnessesLevel whether enough of them hold issuerKel as far as it goes
+	// and agree on the credential.
+	witnessesAsked, witnessesLevel bool
 	// stopped is set where the issuer's caught-up key log may not be relied on
 	// (checkKeyLog): then nothing here may be used.
 	stopped error
@@ -106,7 +110,7 @@ func (s *CoreServer) issuanceLogForVerification(cred *keri.Credential, issuerKel
 		if cred.Issuer == "" || len(issuerKel) == 0 {
 			return issuanceLog{issuerKel: issuerKel}
 		}
-		fetched, dup, kel := s.registryLogFromWitnesses(telClient, cred.Issuer, registry, said, issuerKel)
+		fetched, dup, kel, level := s.registryLogFromWitnesses(telClient, cred.Issuer, registry, said, issuerKel)
 		moved := false
 		if len(kel) > len(issuerKel) {
 			if kel, moved, err = s.checkCaughtUpIssuer(cred.Issuer, kel); err != nil {
@@ -115,7 +119,8 @@ func (s *CoreServer) issuanceLogForVerification(cred *keri.Credential, issuerKel
 		}
 		// Proven complete against the log it was read beside. Where a watcher
 		// holds a later one, a revocation may be sealed in what follows.
-		return issuanceLog{events: fetched, provenComplete: len(fetched) > 0 && !moved, duplicity: dup, issuerKel: kel}
+		return issuanceLog{events: fetched, provenComplete: len(fetched) > 0 && !moved, duplicity: dup, issuerKel: kel,
+			witnessesAsked: true, witnessesLevel: level && !moved}
 	}
 	out := make([]string, 0, len(events))
 	for _, ev := range events {

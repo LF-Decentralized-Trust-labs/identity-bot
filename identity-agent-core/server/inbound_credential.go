@@ -111,6 +111,7 @@ func (credentialIssuance) Perform(s *CoreServer, in InboundMessage) error {
 		},
 	})
 	log.Printf("[credential] received %s from %s, waiting to be accepted", body.SAID, in.FromAID)
+	s.askTheIssuers()
 	return nil
 }
 
