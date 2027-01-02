@@ -3,7 +3,7 @@ import { detectLocalAgent, openDesktopLoginDeepLink, triggerLocalLogin } from ".
 import { useSessionPoll } from "./useSessionPoll.js";
 import { startPageSession, type PageSessionRead } from "./pageSession.js";
 import { LoginQrCode } from "./LoginQrCode.js";
-import { scoreProblem } from "./requiredScore.js";
+import { requiredScoreRefusal } from "@identity-agent/login-verify/browser";
 import { pollProblem, refusalProblem, signInProblem } from "./signInProblem.js";
 
 export interface SignInButtonProps {
@@ -24,8 +24,8 @@ export interface SignInButtonProps {
    *  `appFetch` (`@identity-agent/login-web/app`) makes, which checks each answer
    *  is the app's and signs each request with the browser's key. */
   fetchFn?: typeof fetch;
-  /** A score to ask for. With `required`, a sign-in whose score was not measured
-   *  or is below the minimum goes to `onError`, never to `onSuccess`. */
+  /** An identity level to ask for. With `required`, every sign-in goes to
+   *  `onError`, because no identity level service provider is connected. */
   requestScore?: { minBand?: "red" | "amber" | "green"; minScore?: number; required?: boolean };
   theme?: "light" | "dark" | "auto";
   size?: "small" | "medium" | "large";
@@ -97,7 +97,7 @@ export function SignInButton({
   const askedScore = requestScore
     ? { min_band: requestScore.minBand, min_score: requestScore.minScore, required: requestScore.required }
     : undefined;
-  const scoreRefusal = poll.state === "verified" ? scoreProblem(askedScore, poll.result) : undefined;
+  const scoreRefusal = poll.state === "verified" ? requiredScoreRefusal(askedScore) : undefined;
   const signedIn = poll.state === "verified" && !scoreRefusal;
 
   React.useEffect(() => {

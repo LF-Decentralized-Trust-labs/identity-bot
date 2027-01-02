@@ -54,15 +54,19 @@ export function assertionFromIDToken(payload: Record<string, unknown>): LoginAss
   return embedded as LoginAssertion;
 }
 
+/** Claims about an identity level. No identity level service provider is
+ *  connected to confirm one, so none is handed on. */
+const LEVEL_CLAIMS = new Set(["identity_level", "identity_level_score", "identity_level_issuer"]);
+
 /** Map OIDC claims back to login disclosures. */
 export function disclosuresFromIDToken(payload: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
   if (typeof payload.name === "string") out.display_name = payload.name;
   if (typeof payload.email === "string") out.email = payload.email;
   for (const [k, v] of Object.entries(payload)) {
-    if (k.startsWith(`${CLAIM_NAMESPACE}/`) && typeof v === "string") {
-      out[k.slice(`${CLAIM_NAMESPACE}/`.length)] = v;
-    }
+    if (!k.startsWith(`${CLAIM_NAMESPACE}/`) || typeof v !== "string") continue;
+    const name = k.slice(`${CLAIM_NAMESPACE}/`.length);
+    if (!LEVEL_CLAIMS.has(name)) out[name] = v;
   }
   return out;
 }

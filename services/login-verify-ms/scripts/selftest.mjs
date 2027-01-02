@@ -183,6 +183,14 @@ async function main() {
       const r = await withOptions(extra);
       if (r.status !== 400) fail(`${JSON.stringify(extra)} was answered ${r.status}`);
     }
+    // A required identity level is refused, however the field is spelled.
+    for (const name of ["requested_score", "requestedScore", "requestScore"]) {
+      const r = await withOptions({ [name]: { min_score: 50, required: true } });
+      const said = await r.json();
+      if (r.status !== 401 || said.reason !== "this site requires an identity level, and no identity level service provider is connected to confirm one") {
+        fail(`a required identity level (${name}) was answered ${r.status} ${JSON.stringify(said)}`);
+      }
+    }
     // An answer that comes after the challenge ended is refused.
     for (const [challenge_expiry, status] of [
       [new Date(Date.now() + 60_000).toISOString(), 200],

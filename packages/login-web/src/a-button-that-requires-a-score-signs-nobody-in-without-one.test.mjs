@@ -1,5 +1,5 @@
-// The sign-in button of a page that requires a score calls onSuccess only for a
-// sign-in that met it. Any other goes to onError with the reason, and the
+// No identity level service provider is connected, so the sign-in button of a
+// page that requires an identity level never calls onSuccess: onError carries the reason, and the
 // button can be pressed again. Without `required` the button does as before.
 //
 // The button runs under React itself. There is no DOM here, so the few parts
@@ -78,15 +78,12 @@ async function press(requestScore, read) {
 }
 
 const required = { minScore: 50, required: true };
+const refused = /this site requires an identity level, and no identity level service provider is connected to confirm one\. Trying again will not help; tell the site's owner\.$/;
 const cases = [
-  ["nothing was measured", required, { assertion: assertion({ band: "red", method: "not_measured" }) }, /at least 50, and none was measured\. Trying again will not help until your Identity Agent has a score\.$/],
-  ["the assertion says nothing of a score", required, { assertion: assertion() }, /none was measured/],
-  ["the score is lower", required, { assertion: assertion({ band: "red", score: 20 }) }, /at least 50, and this sign-in has 20\. Trying again will not help until your Identity Agent has a score that meets this\.$/],
-  ["the assertion cannot be read", required, { assertion: "{" }, /cannot be read/],
-  ["the answer does not say", required, {}, /does not say that it was met/],
-  ["the assertion decides, where there is one", required, { assertion: assertion(), score_met: true }, /none was measured/],
-  ["the score is met", required, { assertion: assertion({ band: "green", score: 80 }) }, undefined],
-  ["the site's back end says it was met", required, { score_met: true }, undefined],
+  ["nothing was measured", required, { assertion: assertion({ band: "red", method: "not_measured" }) }, refused],
+  ["the sign-in states a score", required, { assertion: assertion({ band: "green", score: 80 }) }, refused],
+  ["the site's back end says it was met", required, { score_met: true }, refused],
+  ["the answer does not say", required, {}, refused],
   ["a score is asked for, not required", { minScore: 50 }, { assertion: assertion({ band: "red", method: "not_measured" }) }, undefined],
   ["no score is asked for", undefined, {}, undefined],
 ];
@@ -108,7 +105,7 @@ for (const [what, requestScore, read, refusal] of cases) {
 // Pressed again after a refusal, the button says nothing of the new sign-in until
 // that one is answered. Each press starts a sign-in of its own, as a real one does.
 for (const [what, first, reason] of [
-  ["the score was not met", { state: "verified", app_session_token: "app-1", assertion: assertion() }, /none was measured/],
+  ["the utility app is gone", { state: "declined", reason: "the asset this sign-in was for is gone" }, /no longer set up/],
   ["the person declined", { state: "declined", reason: "not today" }, /not today/],
 ]) {
   const answers = { "tok-1": first, "tok-2": { state: "connecting" } };
@@ -124,7 +121,7 @@ for (const [what, first, reason] of [
   const container = new Node("DIV", doc);
   const root = createRoot(container);
   root.render(React.createElement(SignInButton, {
-    sessionEndpoint: "https://ia.example/api/login/session/the-site", requestDisclosures: [], requestScore: required,
+    sessionEndpoint: "https://ia.example/api/login/session/the-site", requestDisclosures: [],
     qrFallback: false, sameDeviceProbe: false, fetchFn,
     onSuccess: (s) => successes.push(s), onError: (e) => errors.push(e.message),
   }));
@@ -152,11 +149,11 @@ for (const [what, first, reason] of [
     sessionEndpoint: "https://ia.example/api/login/session/the-site",
     fetchFn: async () => ({ ok: false, status, text: async () => body }),
   });
-  const why = "this website requires a score, and its Identity Agent cannot ask for one yet";
+  const why = "this website requires an identity level, and no identity level service provider is connected to confirm one";
   await assert.rejects(start(400, why + "\n"), { message: `session create failed: 400: ${why}` });
   await assert.rejects(start(400, JSON.stringify({ error: why })), { message: `session create failed: 400: ${why}` });
   for (const none of ["", "<html>Bad gateway</html>", "null", "{}", "x".repeat(301)]) {
     await assert.rejects(start(502, none), { message: "session create failed: 502" });
   }
 }
-console.log(`a button that requires a score: ${cases.length} answers`);
+console.log(`a button that requires an identity level: ${cases.length} answers`);

@@ -52,15 +52,7 @@ func (a *Adapter) CompleteAuthorization(
 	if a == nil || a.Login == nil {
 		return nil, fmt.Errorf("adapter not configured")
 	}
-	var customData map[string]interface{}
-	if bundle.RequestedScore != nil {
-		var err error
-		customData, err = a.Login.ScoreAttestation(rel)
-		if err != nil {
-			return nil, err
-		}
-	}
-	assertion, creds, err := a.Login.BuildAssertionWithCredentials(rel, bundle, customData)
+	assertion, creds, err := a.Login.BuildAssertionWithCredentials(rel, bundle, nil)
 	if err != nil {
 		return nil, err
 	}

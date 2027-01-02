@@ -37,8 +37,8 @@ async function answer(nonce) {
 }
 
 const verifier = () => new IdentityAgentVerifier({ siteIdentity: site, resolveKey });
-const ask = (v, requestScore) =>
-  v.createChallenge({ audience, requestedDisclosures: [], requestScore, callbackUrl: `${audience}/cb` });
+const ask = (v) =>
+  v.createChallenge({ audience, requestedDisclosures: [], callbackUrl: `${audience}/cb` });
 const expected = (nonce) => ({ expectedAudience: audience, expectedNonce: nonce, expectedSiteAid: site.aid });
 
 const ways = {
@@ -99,46 +99,13 @@ for (const [way, check] of Object.entries(ways)) {
   assert.equal((await v.verifyAssertion(await answer(raw.toString("base64url")), expected(bundle.nonce))).reason, "nonce mismatch");
 }
 
-// A required score is held until the challenge ends, and the late answer is
-// refused once the requirement is forgotten.
-{
-  ahead = 0;
-  const v = verifier();
-  const { bundle } = await ask(v, { min_score: 50, required: true });
-  ahead = 290_000;
-  await ask(v);
-  assert.match((await v.verifyAssertion(await answer(bundle.nonce), expected(bundle.nonce))).reason, /none was measured/);
-  ahead = 332_000;
-  await ask(v);
-  assert.equal(v.live.size, 2, "an ended challenge is kept");
-  assert.equal((await v.verifyAssertion(await answer(bundle.nonce), expected(bundle.nonce))).reason, "this sign-in has expired");
-}
-
-// A clock that ran ahead and is put right brings no forgotten challenge back
-// without what it required, and stops no sign-in started afterwards.
-{
-  ahead = 0;
-  const v = verifier();
-  const { bundle } = await ask(v, { min_score: 50, required: true });
-  ahead = 86400_000;
-  const meanwhile = await ask(v, { min_score: 50, required: true });
-  ahead = 87000_000;
-  await ask(v);
-  ahead = 10_000;
-  for (const { nonce } of [bundle, meanwhile.bundle]) {
-    assert.equal((await v.verifyAssertion(await answer(nonce), expected(nonce))).reason, "this sign-in has expired");
-  }
-  const next = await ask(v);
-  assert.equal((await v.verifyAssertion(await answer(next.bundle.nonce), expected(next.bundle.nonce))).valid, true);
-}
-
 // 2,000 sign-ins nobody answers, and one that was: their pages can read how they
 // went for ten minutes after the end, and then nothing is left of them.
 {
   ahead = 0;
   const v = verifier();
   const tokens = [];
-  for (let n = 0; n < 2000; n++) tokens.push((await ask(v, { min_score: 50, required: true })).session_token);
+  for (let n = 0; n < 2000; n++) tokens.push((await ask(v)).session_token);
   const answered = await ask(v);
   assert.equal((await v.handleCallback(await answer(answered.bundle.nonce), answered.session_token, () => "s")).ok, true);
 
@@ -146,7 +113,6 @@ for (const [way, check] of Object.entries(ways)) {
   await ask(v);
   assert.equal(v.getSessionState(tokens[0]).state, "expired");
   assert.equal(v.getSessionState(answered.session_token).state, "verified");
-  assert.equal(v.live.size, 1);
 
   ahead = 17 * 60_000;
   await ask(v);

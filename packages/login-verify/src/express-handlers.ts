@@ -3,6 +3,7 @@ import type { IdentityAgentVerifier } from "./verifier.js";
 import type { LoginAssertion } from "./types.js";
 import { readSignInPost, utf8Text } from "./canonical.js";
 import { boundCredentials } from "./credentials.js";
+import { requiredScoreRefusal } from "./required-score.js";
 
 const MAX_BODY_BYTES = 1 << 20;
 
@@ -260,6 +261,9 @@ export function mountIdentityAgentLoginRoutes(
       const requestedCredentials = body.requestCredentials ?? body.requested_credentials ?? [];
       const requestScore = body.requestScore ?? body.requestedScore ?? body.requested_score;
 
+      const refusal = requiredScoreRefusal(requestScore);
+      if (refusal) return res.status(400).json({ error: refusal });
+
       const callbackUrl =
         body.callbackUrl ??
         `${signInBase(origin, req.baseUrl ?? "")}${CALLBACK_PATH}`;
@@ -306,11 +310,6 @@ export function mountIdentityAgentLoginRoutes(
     }
     res.json({
       state: state.state,
-      // Said to a page that required a score: the callback refuses an answer
-      // that does not meet it, so a verified sign-in has.
-      ...(state.state === "verified" && verifier.sessionStore.get(req.params.token)?.challenge.requested_score?.required
-        ? { score_met: true }
-        : {}),
       ...(state.appSessionToken ? { app_session_token: state.appSessionToken } : {}),
     });
   });

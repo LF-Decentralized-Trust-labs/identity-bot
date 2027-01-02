@@ -9,7 +9,7 @@ import (
 	"identity-agent-core/asset"
 )
 
-// A website that requires a score is told at the start that it cannot be asked
+// A website that requires an identity level is told at the start that it cannot be asked
 // for, before anybody approves anything, whichever way it starts a sign-in and
 // however it spells the request. One that asks without requiring it is served.
 func TestAPageThatRequiresAScoreIsRefusedAtTheStart(t *testing.T) {
@@ -62,7 +62,7 @@ func TestAPageThatRequiresAScoreIsRefusedAtTheStart(t *testing.T) {
 				what := route.name + `, "` + field + `":` + c.asked
 				code, answer, made := started(func() (int, string) { return route.start(`"` + field + `":` + c.asked) })
 				if c.refused {
-					if code != http.StatusBadRequest || !strings.Contains(answer, "requires a score") || made != 0 {
+					if code != http.StatusBadRequest || !strings.Contains(answer, "requires an identity level") || made != 0 {
 						t.Errorf("%s: got %d %s, and %d sign-ins were started", what, code, answer, made)
 					}
 				} else if code != http.StatusOK || made != 1 {

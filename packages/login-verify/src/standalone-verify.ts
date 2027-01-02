@@ -208,7 +208,7 @@ export async function verifyLoginAssertion(
     return { valid: false, reason: "invalid signature" };
   }
 
-  const scoreRefusal = requiredScoreRefusal(opts.requestedScore, assertion.custom_data);
+  const scoreRefusal = requiredScoreRefusal(opts.requestedScore);
   if (scoreRefusal) {
     return { valid: false, reason: scoreRefusal };
   }
@@ -242,7 +242,6 @@ export async function verifyLoginAssertion(
     disclosures: assertion.disclosures,
     presentedAcdcs: assertion.presented_acdcs,
     customData: assertion.custom_data,
-    score: typeof assertion.custom_data?.ofa_score === 'number' ? assertion.custom_data.ofa_score : undefined,
     nonce: assertion.nonce,
     audience: assertion.audience,
     dt: assertion.dt,

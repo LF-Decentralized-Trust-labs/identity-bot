@@ -43,8 +43,8 @@ export interface CheckInPageOptions {
   consume?: ConsumedNonces;
   /** The audience the person approved: this page's own origin by default. */
   expectedAudience?: string;
-  /** The score this page asked for, in the challenge's own fields; with
-   *  `required: true` the assertion must meet it. */
+  /** The identity level this page asked for, in the challenge's own fields; with
+   *  `required: true` every sign-in is refused. */
   requestedScore?: RequestedScore;
   maxSkewSeconds?: number;
   fetchFn?: typeof fetch;
