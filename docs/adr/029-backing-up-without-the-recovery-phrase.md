@@ -1841,11 +1841,16 @@ that never worked. `TestAStoreThatAcceptsAndNeverAnswersIsGivenUp` connects to
 a server that never answers. `TestAPairedMachineThatRedirectsIsSentTheArchiveWhereItPoints` and
 `TestAStoreThatRedirectsIsSentTheArchiveWhereItPoints` answer with a permanent redirect.
 
+*(Added 2026-12-30.)* A machine that holds archives for another receives each one into a file, a
+piece at a time. It asks first whether it holds archives for the identity the request names, which stands
+before the archive in the request, and it keeps the archive only once the whole request has arrived
+and the archive has the length the request says.
+`TestAStrangersBackupCostsNoMemory` and `TestABackupCutShortLeavesNothing` run it.
+
 ### Limits
 
 | Limit | Kind | Does it stop this change doing its job? | Fix | Task |
 |---|---|---|---|---|
-| A machine that holds archives for another reads each one whole into memory as it arrives. | Not built yet | Partly: sending takes little memory, and receiving takes more than the archive. | Receive it into a file, a piece at a time. | tracked |
 | The complete archive made straight after a restore goes live is held whole in memory. | Not built yet | Partly, for that one archive. | Make it through a file as the others are. | tracked |
 | The stores a person keeps, other than Google Drive, give a whole request 120 seconds, so an archive too large to send in that time on the line there is fails each time. | Not built yet | Partly, for a large archive on a slow line: it is recorded as that destination's error. | Give it up when it stands still, as a paired machine's is. | tracked |
 | Sending to a store a person keeps as the archive is read has been run against none of the real stores: S3, Google Cloud Storage, Azure, WebDAV and Google Drive against stand-ins, SFTP and SMB not at all. | Not tested | Not known until they are. | Run each against a store. | tracked |
