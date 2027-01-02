@@ -14,7 +14,7 @@ export interface RequestedCredential {
 export interface RequestedScore {
   min_band?: "red" | "amber" | "green";
   min_score?: number;
-  /** Refuse a sign-in whose score was not measured or is below the minimum. */
+  /** Refuse every sign-in: no identity level service provider is connected. */
   required?: boolean;
 }
 
@@ -151,8 +151,8 @@ export interface VerifyAssertionOptions {
   /** The front end the challenge named (ADR-072 §2); omit when it named none.
    *  The assertion must repeat exactly it. */
   expectedFrontEnd?: string;
-  /** The score the challenge asked for (`requested_score`); omit when it asked
-   *  for none. With `required: true` every sign-in is refused for now. */
+  /** The identity level the challenge asked for (`requested_score`); omit when it asked
+   *  for none. With `required: true` every sign-in is refused. */
   requestedScore?: RequestedScore;
   /** When the challenge ends: its `expiry`, as it came. An answer more than
    *  30 seconds after it is refused. Pass it for a challenge your Identity Agent made, whose nonce does

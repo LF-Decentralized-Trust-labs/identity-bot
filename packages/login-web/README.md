@@ -67,10 +67,10 @@ import { checkSignInInPage } from "@identity-agent/login-verify/browser";
 />
 ```
 
-A button cannot require a score yet (`requestScore={{ required: true }}`), because
-nothing measures one: the site's server or Identity Agent
-refuses to start the sign-in, `onError` carries the reason, and `onSuccess` is
-never called.
+A button cannot require an identity level (`requestScore={{ required: true }}`),
+because no identity level service provider is connected to confirm one: the site's
+server or Identity Agent refuses to start the sign-in, `onError` carries the
+reason, and `onSuccess` is never called.
 
 `checkSignInInPage` asks the Identity Agent to check the person's key log
 (`POST /public/login/key`, so the page carries no KERI code), then checks the

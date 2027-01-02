@@ -48,7 +48,7 @@ func ParseAuthRequest(r *http.Request) (*AuthRequest, error) {
 	}
 	claimsParam := q.Get("claims")
 	// Asking for the holder's identity level is no error, and gets no answer:
-	// nothing measures one yet. Its claims are no
+	// no identity level service provider is connected. Its claims are no
 	// disclosures, which would be answered "granted".
 	requestedClaims := slices.DeleteFunc(ParseClaimsParameter(claimsParam), func(claim string) bool {
 		return claim == ClaimIdentityLevel || claim == ClaimIdentityLevelScore || claim == ClaimIdentityLevelIssuer

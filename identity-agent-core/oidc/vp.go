@@ -35,7 +35,7 @@ type VPToken struct {
 	Token  interface{} `json:"token"`
 }
 
-// BuildVPToken packages credentials + Grape Score per negotiated format.
+// BuildVPToken packages credentials per negotiated format.
 // The assertion names its credentials by digest (ADR-071); credentials are the
 // full ones it names, which go into the token for the relying party that asked.
 func BuildVPToken(format string, assertion *login.Assertion, credentials []login.PresentedCredential) (*VPToken, error) {

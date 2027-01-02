@@ -17,7 +17,7 @@ const (
 
 	// Identity level, stated in the protocol's own vocabulary rather than any
 	// one provider's. Known so that a request for them is not answered as one
-	// for a disclosure; no token carries them yet.
+	// for a disclosure; no token carries them.
 	ClaimIdentityLevel       = ClaimNamespace + "/identity_level"
 	ClaimIdentityLevelScore  = ClaimNamespace + "/identity_level_score"
 	ClaimIdentityLevelIssuer = ClaimNamespace + "/identity_level_issuer"

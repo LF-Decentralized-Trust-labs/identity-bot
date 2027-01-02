@@ -32,8 +32,7 @@ func assertionWithLevel() *login.Assertion {
 	}
 }
 
-// Nothing measures a level yet, so no token says
-// one, whatever the assertion it wraps carries, and discovery offers none.
+// No identity level service provider is connected, so no token says a level, whatever the assertion it wraps carries, and discovery offers none.
 func TestNoTokenSaysALevel(t *testing.T) {
 	a := assertionWithLevel()
 	idToken, err := BuildIDToken("https://agent.example", a, make([]byte, 32), time.Minute)

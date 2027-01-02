@@ -1,6 +1,6 @@
-// Nothing measures a score yet. So a site that requires one
-// is refused, at the start where it asks through this package and at the answer
-// however it checks that, whatever the sign-in says of a score. A site that asks
+// No identity level service provider is connected, so a site that requires an
+// identity level is refused, at the start where it asks through this package and
+// at the answer however it checks that, whatever the sign-in says of a level. A site that asks
 // without `required` is served.
 import assert from "node:assert";
 import express from "express";
@@ -39,7 +39,7 @@ async function signed(challenge, statement) {
   return a;
 }
 
-const cannot = "this site requires a score, and no score can be checked yet";
+const cannot = "this site requires an identity level, and no identity level service provider is connected to confirm one";
 const statements = [
   undefined,
   { band: "red", method: "not_measured" },
@@ -136,4 +136,4 @@ assert.match((await verifyLoginAssertion(await signed({ audience, nonce: "n" }),
   assert.deepEqual(said, { display_name: "Ann", phone: "1" });
 }
 
-console.log(`required score: refused at the start and ${statements.length * (required.length + open.length)} answers, each three ways`);
+console.log(`required identity level: refused at the start and ${statements.length * (required.length + open.length)} answers, each three ways`);

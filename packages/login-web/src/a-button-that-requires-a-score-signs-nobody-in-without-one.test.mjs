@@ -1,5 +1,5 @@
-// Nothing measures a score yet, so the sign-in button of a
-// page that requires one never calls onSuccess: onError carries the reason, and the
+// No identity level service provider is connected, so the sign-in button of a
+// page that requires an identity level never calls onSuccess: onError carries the reason, and the
 // button can be pressed again. Without `required` the button does as before.
 //
 // The button runs under React itself. There is no DOM here, so the few parts
@@ -78,7 +78,7 @@ async function press(requestScore, read) {
 }
 
 const required = { minScore: 50, required: true };
-const refused = /this site requires a score, and no score can be checked yet\. Trying again will not help; tell the site's owner\.$/;
+const refused = /this site requires an identity level, and no identity level service provider is connected to confirm one\. Trying again will not help; tell the site's owner\.$/;
 const cases = [
   ["nothing was measured", required, { assertion: assertion({ band: "red", method: "not_measured" }) }, refused],
   ["the sign-in states a score", required, { assertion: assertion({ band: "green", score: 80 }) }, refused],

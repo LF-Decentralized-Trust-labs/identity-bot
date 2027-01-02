@@ -135,7 +135,7 @@ function declinedInWords(reason: string): string {
       return "The sign-in was not accepted: the Identity Agent could not record it. Press the button to try again.";
   }
   // What requiredScoreRefusal in login-verify says.
-  if (reason === "this site requires a score, and no score can be checked yet") {
+  if (reason === "this site requires an identity level, and no identity level service provider is connected to confirm one") {
     return "The sign-in was not accepted: " + reason + ". Trying again will not help; tell the site's owner.";
   }
   return "The sign-in was not accepted: " + refusalInWords(reason) + ". " + (refusalNextStep(reason) === "owner"

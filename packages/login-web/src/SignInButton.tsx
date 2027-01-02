@@ -24,8 +24,8 @@ export interface SignInButtonProps {
    *  `appFetch` (`@identity-agent/login-web/app`) makes, which checks each answer
    *  is the app's and signs each request with the browser's key. */
   fetchFn?: typeof fetch;
-  /** A score to ask for. With `required`, every sign-in goes to `onError` for
-   *  now, because nothing measures a score yet. */
+  /** An identity level to ask for. With `required`, every sign-in goes to
+   *  `onError`, because no identity level service provider is connected. */
   requestScore?: { minBand?: "red" | "amber" | "green"; minScore?: number; required?: boolean };
   theme?: "light" | "dark" | "auto";
   size?: "small" | "medium" | "large";

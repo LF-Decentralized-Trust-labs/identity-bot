@@ -89,10 +89,12 @@ Without one of these, a parser has already read the assertion by the time the
 callback runs, and the callback refuses it with a message naming both. The
 session route reads its options whatever parsers you have.
 
-No site can require a score yet, because nothing measures one.
+No site can require an identity level, because no identity level service
+provider is connected to confirm one.
 `createChallenge({ requestScore: { required: true } })` throws, the session route
 answers 400, and `requestedScore` with `required` refuses every sign-in, each with
-the reason ("this site requires a score, and no score can be checked yet").
+the reason ("this site requires an identity level, and no identity level service
+provider is connected to confirm one").
 Without `required` the sign-in is accepted; do not decide by
 `customData.score_attestation`, nor by an `identity_level` claim in an ID token,
 which `verifyIDToken` does not hand on.
