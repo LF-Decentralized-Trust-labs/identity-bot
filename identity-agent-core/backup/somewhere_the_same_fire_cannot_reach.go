@@ -26,9 +26,9 @@ import "fmt"
 //
 // That is the opposite of how Reach treats an unclassifiable filesystem path,
 // and deliberately. There, the person chose a path and knows what it is, so
-// assuming the worst nags somebody who did the right thing. Here, nobody chose
-// anything — a paired machine becomes a destination automatically — so
-// assuming the best reassures somebody who has done nothing.
+// assuming the worst nags somebody who did the right thing. Here, the person
+// chose a machine and nobody asked where it stands, so assuming the best
+// reassures somebody whose two machines share a room.
 
 // Elsewhere says whether a destination survives the loss of this PLACE.
 type Elsewhere int

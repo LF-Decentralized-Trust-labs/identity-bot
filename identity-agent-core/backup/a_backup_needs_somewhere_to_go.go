@@ -125,63 +125,6 @@ func ProtectionOf(dests []Destination, dataDir string) string {
 	return ""
 }
 
-// destinationsForPairedMachines proposes a destination for each machine this
-// identity has adopted.
-//
-// This is the one topology where a destination already exists and nobody has to
-// choose anything: the person owns a second machine, it is already paired, and
-// the archive is sealed before it leaves — so the machine holding it holds
-// noise. Not offering it would mean a device backing up to nowhere while a
-// perfectly good destination sat one table away.
-//
-// It is a proposal rather than an act: the caller decides whether to adopt
-// these, and an existing destination for the same machine is never overwritten,
-// so a person who turned one off stays turned off.
-func destinationsForPairedMachines(machines []machineDestination, existing []Destination) []Destination {
-	have := map[string]bool{}
-	for _, d := range existing {
-		if d.Type == DestPairedAgent && d.PairedURL != "" {
-			have[d.PairedURL] = true
-		}
-		have[d.ID] = true
-	}
-
-	var out []Destination
-	for _, m := range machines {
-		if m.URL == "" || have[m.URL] {
-			continue
-		}
-		id := "paired:" + m.AID
-		if have[id] {
-			continue
-		}
-		label := m.Label
-		if label == "" {
-			label = "A computer you paired"
-		}
-		out = append(out, Destination{
-			ID:         id,
-			Type:       DestPairedAgent,
-			Label:      label,
-			PairedURL:  m.URL,
-			PairedRole: "backup_only",
-			// Retrieving from it needs that agent running, which is exactly
-			// why it must not be the only destination.
-			IAGated: true,
-			Enabled: true,
-		})
-	}
-	return out
-}
-
-// machineDestination is the little of an adopted machine that backup cares
-// about, so this file does not depend on the shape of the store's record.
-type machineDestination struct {
-	AID   string
-	URL   string
-	Label string
-}
-
 // noteDestinationResult records what happened to one destination, so a
 // persistently failing one is visible without reading logs.
 func (s *Service) noteDestinationResult(id string, err error, size int64, wasFull bool) {
@@ -240,49 +183,6 @@ func (s *Service) noteDestinationResult(id string, err error, size int64, wasFul
 // to it, so there is no result to note.
 var errNoSuchDestination = errors.New("there is no such destination")
 
-// AdoptPairedMachinesAsDestinations gives this agent a destination it already
-// has, and returns how many were added.
-//
-// Called before a backup runs, so a person who pairs a computer does not have
-// to know that backup exists as a separate thing to configure. An agent with a
-// paired machine and no destination is the gap this closes; an agent with
-// neither still has nowhere to go and is told so by ProtectionOf.
-func (s *Service) AdoptPairedMachinesAsDestinations() (int, error) {
-	if s.Store == nil {
-		return 0, nil
-	}
-	agents, err := s.Store.ListAdoptedAgents()
-	if err != nil {
-		return 0, fmt.Errorf("list the machines this identity has adopted: %w", err)
-	}
-	if len(agents) == 0 {
-		return 0, nil
-	}
-
-	machines := make([]machineDestination, 0, len(agents))
-	for _, a := range agents {
-		// A machine that is named and not anchored is never chosen as a
-		// backup destination (ADR-087 decision 14).
-		if a.Standing == "" {
-			continue
-		}
-		machines = append(machines, machineDestination{
-			AID: a.AID, URL: a.URL, Label: a.Label,
-		})
-	}
-
-	cfg, err := s.ConfigStore.LoadConfig()
-	if err != nil || len(destinationsForPairedMachines(machines, cfg.Destinations)) == 0 {
-		return 0, err
-	}
-	added := 0
-	err = s.ConfigStore.ChangeConfig(func(cfg *Config) error {
-		for _, d := range destinationsForPairedMachines(machines, cfg.Destinations) {
-			UpsertDestination(cfg, d)
-			added++
-			log.Printf("[backup] using paired machine %s as a backup destination", d.Label)
-		}
-		return nil
-	})
-	return added, err
-}
+// A machine this identity founded is not a destination until the person adds it
+// as one: an organisation's has other owners, and whose hands a copy is in is
+// the person's to decide.

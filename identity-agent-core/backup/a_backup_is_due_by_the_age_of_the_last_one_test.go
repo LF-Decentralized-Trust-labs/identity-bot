@@ -5,8 +5,6 @@ import (
 	"os"
 	"testing"
 	"time"
-
-	"identity-agent-core/store"
 )
 
 // startedAgain is the service a new start of the same Identity Agent makes
@@ -152,30 +150,6 @@ func TestWithTheDailyBackupTurnedOffNoneIsOwedByAge(t *testing.T) {
 	}
 	if svc.ABackupIsDue(time.Now()) {
 		t.Fatal("a backup is owed by age with the daily backup turned off")
-	}
-}
-
-// A paired machine its owner anchors becomes a destination when it is asked
-// what is owed, and is owed an archive: with no destination recorded yet,
-// asking is where it is found.
-func TestAPairedMachineBecomesADestinationWhenItIsAskedWhatIsOwed(t *testing.T) {
-	svc, _ := aPersonsDeviceWithAnIdentity(t)
-	if err := svc.ChangeConfig(func(cfg *Config) error { cfg.Enabled = true; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if svc.ABackupIsDue(time.Now()) {
-		t.Fatal("a backup is owed with nowhere to send it")
-	}
-	if err := svc.Store.SaveAdoptedAgent(store.AdoptedAgent{AID: "EAnchored", SignsAsAID: "EAnchored",
-		URL: "https://anchored.example", Standing: "anchored"}); err != nil {
-		t.Fatal(err)
-	}
-	if !svc.ABackupIsDue(time.Now()) {
-		t.Fatal("a paired machine was not found when it was asked what is owed")
-	}
-	cfg, _ := svc.LoadConfig()
-	if len(cfg.Destinations) != 1 || cfg.Destinations[0].Type != DestPairedAgent {
-		t.Fatalf("the destinations are %+v", cfg.Destinations)
 	}
 }
 
