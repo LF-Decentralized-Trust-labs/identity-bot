@@ -348,6 +348,9 @@ func (s *CoreServer) handleBackupPutConfig(w http.ResponseWriter, r *http.Reques
 		// every archive, the owner's copy included, need shares from holders it
 		// chose.
 		//
+		// On a person's own device the gate refuses a controller before this
+		// (ownerOnlyOnAPersonsDevice), so one that comes this far asks a machine.
+		//
 		// What a controller may still change here cannot open anything or decide
 		// who can: whether and when backups run, which tiers they carry, where
 		// they go (ADR-050 has a controller manage destinations; on a machine with

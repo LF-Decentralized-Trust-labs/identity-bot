@@ -209,8 +209,7 @@ class BackupStatus {
   /// they answer different questions — losing a machine, losing a room — and
   /// somebody can be fine on the first and ruined on the second. It also
   /// carries the reason health goes yellow in the commonest arrangement there
-  /// is: a paired machine becomes a destination on its own, and two machines
-  /// in one room is what most people will have.
+  /// is: two machines in one room.
   final String? localDisaster;
 
   /// What a restore onto this machine left out and it still lacks, so a

@@ -36,9 +36,6 @@ func TestABackupGoesOnlyToAMachineItsOwnerAnchors(t *testing.T) {
 			t.Fatalf("a backup to %s was refused: %v", url, err)
 		}
 	}
-	if n, err := (&Service{Store: st, ConfigStore: NewConfigStore(t.TempDir())}).AdoptPairedMachinesAsDestinations(); err != nil || n != 1 {
-		t.Fatalf("%d machines were proposed as destinations (%v); only the anchored one may be", n, err)
-	}
 }
 
 // aFoundedIdentity gives st an identity of its own, as a person's device

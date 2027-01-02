@@ -707,15 +707,6 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 		return nil, err
 	}
 
-	// A destination this agent already has. Done here rather than at pairing
-	// time so an agent paired before backup existed still gets one, and so a
-	// person never has to know these are two separate things to set up.
-	if n, aerr := s.AdoptPairedMachinesAsDestinations(); aerr != nil {
-		log.Printf("[backup] could not check for paired machines to back up to: %v", aerr)
-	} else if n > 0 {
-		log.Printf("[backup] added %d paired machine(s) as backup destinations", n)
-	}
-
 	// From here on this Identity Agent's archives are signed by its identity,
 	// recorded before anything is sent, so a destination's complete archive
 	// is never recorded as older than the moment it is compared with.

@@ -236,8 +236,7 @@ type StatusResponse struct {
 	// somebody can be fine on the first and ruined on the second. It also
 	// carries the reason for a health that would otherwise go yellow with
 	// nothing on the wire explaining why, which is the common configuration:
-	// a paired machine becomes a destination automatically, and two machines
-	// in one room is what most people will have.
+	// two machines in one room is what most people will have.
 	LocalDisaster string `json:"local_disaster,omitempty"`
 	// SetAgainAfterRestore is what a restore onto this machine left out and
 	// it still lacks, said so a screen can ask the owner for each.
