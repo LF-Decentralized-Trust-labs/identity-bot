@@ -149,11 +149,11 @@ for (const [what, first, reason] of [
     sessionEndpoint: "https://ia.example/api/login/session/the-site",
     fetchFn: async () => ({ ok: false, status, text: async () => body }),
   });
-  const why = "this website requires a score, and its Identity Agent cannot ask for one yet";
+  const why = "this website requires an identity level, and no identity level service provider is connected to confirm one";
   await assert.rejects(start(400, why + "\n"), { message: `session create failed: 400: ${why}` });
   await assert.rejects(start(400, JSON.stringify({ error: why })), { message: `session create failed: 400: ${why}` });
   for (const none of ["", "<html>Bad gateway</html>", "null", "{}", "x".repeat(301)]) {
     await assert.rejects(start(502, none), { message: "session create failed: 502" });
   }
 }
-console.log(`a button that requires a score: ${cases.length} answers`);
+console.log(`a button that requires an identity level: ${cases.length} answers`);

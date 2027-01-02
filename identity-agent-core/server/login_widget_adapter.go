@@ -258,7 +258,7 @@ func (s *CoreServer) mountLoginWidgetRoutes(r chi.Router) {
 	s.mountOwnerConsentRoutes(r)
 }
 
-const scoreCannotBeAsked = "this website requires a score, and its Identity Agent cannot ask for one yet"
+const scoreCannotBeAsked = "this website requires an identity level, and no identity level service provider is connected to confirm one"
 
 // askedScore is the score a website asks for when it starts a sign-in, in each
 // spelling a website uses. It is read only to refuse a required one: a sign-in

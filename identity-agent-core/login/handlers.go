@@ -365,10 +365,11 @@ func (h *Handler) BuildAssertionWithCredentials(rel *SiteRelationship, bundle *C
 }
 
 func (h *Handler) buildAssertionWithCredentials(rel *SiteRelationship, bundle *ChallengeBundle, customData map[string]interface{}) (*Assertion, []PresentedCredential, error) {
-	// Nothing measures a score yet, so a site that requires one is sent no signed
-	// answer, on whichever route it asked. The person reads this sentence.
+	// No identity level service provider is connected, so a site that requires an
+	// identity level is sent no signed answer, on whichever route it asked. The
+	// person reads this sentence.
 	if bundle.RequestedScore != nil && bundle.RequestedScore.Required {
-		return nil, nil, errors.New("no sign-in was sent: this site requires a score, and your Identity Agent has none, because nobody has measured one")
+		return nil, nil, errors.New("no sign-in was sent: this site requires an identity level, and no identity level service provider is connected to confirm yours")
 	}
 	seed, err := loadRelationshipSeed(h, rel)
 	if err != nil {

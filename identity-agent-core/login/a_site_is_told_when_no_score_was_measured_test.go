@@ -77,7 +77,7 @@ func TestASignInThatAsksForAScoreIsAccepted(t *testing.T) {
 	}
 }
 
-// A site that requires a score is sent no answer while none is measured,
+// A site that requires an identity level is sent no answer while none is confirmed,
 // and the person who approved is told why.
 func TestASiteThatRequiresAScoreIsSentNoAnswer(t *testing.T) {
 	for _, score := range []*RequestedScore{{MinScore: 50, Required: true}, {MinBand: "red", Required: true}, {Required: true}} {
@@ -85,7 +85,7 @@ func TestASiteThatRequiresAScoreIsSentNoAnswer(t *testing.T) {
 		if posted != nil {
 			t.Errorf("%+v: the site was sent %s", *score, posted)
 		}
-		if err == nil || !strings.Contains(err.Error(), "no sign-in was sent: this site requires a score") {
+		if err == nil || !strings.Contains(err.Error(), "no sign-in was sent: this site requires an identity level") {
 			t.Errorf("%+v: the person was told %v", *score, err)
 		}
 	}

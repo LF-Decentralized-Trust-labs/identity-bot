@@ -90,7 +90,7 @@ callback runs, and the callback refuses it with a message naming both. The
 session route reads its options whatever parsers you have.
 
 No site can require an identity level, because no identity level service
-provider is connected to confirm one.
+provider is connected to confirm one. There is no setting that connects one.
 `createChallenge({ requestScore: { required: true } })` throws, the session route
 answers 400, and `requestedScore` with `required` refuses every sign-in, each with
 the reason ("this site requires an identity level, and no identity level service
