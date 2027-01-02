@@ -38,6 +38,13 @@ const (
 	TierFull      = "tier3"
 )
 
+// EveryTier is what every backup this Identity Agent makes is collected with.
+// Each is sealed whole to the same people, so a tier left out protects nobody and is
+// missing on the day of a restore.
+func EveryTier() []string {
+	return []string{TierCritical, TierImportant, TierFull}
+}
+
 // KeySlotType identifies how a BEK wrap slot is unlocked.
 type KeySlotType string
 

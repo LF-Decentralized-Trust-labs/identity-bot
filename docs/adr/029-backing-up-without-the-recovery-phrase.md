@@ -1722,9 +1722,16 @@ bytes needed and free) until a copy is made. A device that holds more than two, 
 were kept, is brought to two before room is asked for. There a copy counts only if its file reads
 back whole, its body's digest being the one its header names: what is removed is older than the
 newest two that do, so a device that has not two whole copies keeps every one it has, and a
-refusal for no room that follows names what was removed. A copy is listed before it is made, and
-the list is written whole or not at all, so a copy put in its place by a device that stopped
-before recording it is still counted.
+refusal for no room that follows names what was removed. A copy that holds messaging keys is never
+removed while no other copy on the device is known to hold the same ones: it stays beside the two
+until one is. It is replaced under its own name only by a copy known to hold them. One copy is known to hold what another holds where their headers name
+the same messaging keys by digest, or where it was made later and lacked no keyset the other had. A
+record beside the copies, not carried in a backup, says which was made later and what each lacked. A
+copy without a record counts for no other, and one made later holds what it holds only where it
+lacked nothing. An archive whose header cannot be read stays. A keyset whose own file is gone from
+the device is not noticed, and a copy made then lacks nothing.
+A copy is listed before it is made, and the list is written whole or not at all, so a copy put in
+its place by a device that stopped before recording it is still counted.
 
 **5. A backup to the destinations is owed by the age of what they hold.** It is asked at a start
 and every hour after. A destination that is turned on is owed an archive when it has never been

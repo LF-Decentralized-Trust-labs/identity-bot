@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +34,9 @@ import (
 // reads back whole (readsBackWhole): what is removed is older than the
 // newest two that do. A device that has not two such copies keeps every one
 // it has.
+//
+// Beside those, a copy whose messaging keys no other copy is known to hold
+// stays, whichever of these ways would remove it (mayGo).
 
 // ExportsKept is how many archives the export route keeps.
 const ExportsKept = 2
@@ -75,26 +77,23 @@ func KeepTheNewestExports(dir, name string) error {
 		}
 		kept = append(kept, n)
 	}
-	kept = append(kept, name)
+	kept = oneNameForEachFile(dir, append(kept, name))
 
-	var firstErr error
-	// One kept for its messaging keys is beside those, not one of them.
-	var beside []string
-	if held := keptForItsMessagingKeys(dir); slices.Contains(kept, held) {
-		beside = []string{held}
-		kept = slices.DeleteFunc(kept, func(n string) bool { return n == held })
-	}
-	for len(kept) > ExportsKept {
-		if err := os.Remove(filepath.Join(dir, kept[0])); err != nil &&
-			!errors.Is(err, os.ErrNotExist) && firstErr == nil {
-			firstErr = err
-		}
-		kept = kept[1:]
-	}
-	if err := writeTheListOfExports(ledger, append(beside, kept...)); err != nil {
+	stay, _, firstErr := removeTheOlder(dir, kept, len(kept)-ExportsKept)
+	if err := writeTheListOfExports(ledger, stay); err != nil {
 		return err
 	}
 	return firstErr
+}
+
+// readTheListOfExports is the names in the list in dir, or none where it cannot
+// be read.
+func readTheListOfExports(dir string) []string {
+	var written []string
+	if raw, err := os.ReadFile(filepath.Join(dir, exportLedger)); err != nil || json.Unmarshal(raw, &written) != nil {
+		return nil
+	}
+	return written
 }
 
 // writeTheListOfExports writes the list whole or leaves the one there was: a
@@ -200,7 +199,7 @@ func keepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
 			there = append(there, n)
 		}
 	}
-	held := keptForItsMessagingKeys(dir)
+	there = oneNameForEachFile(dir, there)
 	if len(there) <= ExportsKept {
 		return nil, nil
 	}
@@ -216,26 +215,7 @@ func keepNoMoreExportsThanAreKept(dir string) (removed []string, err error) {
 	if whole < ExportsKept || oldestKept <= 0 {
 		return nil, nil
 	}
-	var firstErr error
-	for _, n := range there[:oldestKept] {
-		if n == held {
-			continue
-		}
-		if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		removed = append(removed, n)
-	}
-	stay := there[oldestKept:]
-	// One that could not be removed is still listed, to be tried again.
-	for _, n := range there[:oldestKept] {
-		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
-			stay = append([]string{n}, stay...)
-		}
-	}
+	stay, removed, firstErr := removeTheOlder(dir, there, oldestKept)
 	if err := writeTheListOfExports(ledger, stay); err != nil {
 		return removed, err
 	}

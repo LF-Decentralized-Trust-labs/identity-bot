@@ -200,7 +200,9 @@ func (s *Service) exportWithReason(mnemonic, seedB64, passphrase, destPath strin
 // at a time, whatever began it: the clock, a change, or a person.
 var aRunToTheDestinations sync.Mutex
 
-func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, tiers []string, reason string, asked WhoAsked) (result *ExportResult, err error) {
+// exportAskedBy makes every backup there is. The tiers a caller names are not
+// used: every backup is collected with every tier (EveryTier).
+func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, _ []string, reason string, asked WhoAsked) (result *ExportResult, err error) {
 	FoundingGate.RLock()
 	defer FoundingGate.RUnlock()
 	if s.BeingFounded() {
@@ -208,20 +210,7 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 	}
 	start := time.Now()
 	collector := s.Collector()
-	opts := DefaultCollectOptions(tiers)
-	if len(tiers) == 0 {
-		cfg, _ := s.ConfigStore.LoadConfig()
-		opts.Tiers = cfg.DefaultTiers
-	}
-	hasTier1 := false
-	for _, t := range opts.Tiers {
-		if t == TierCritical {
-			hasTier1 = true
-		}
-	}
-	if !hasTier1 {
-		opts.Tiers = append([]string{TierCritical}, opts.Tiers...)
-	}
+	opts := DefaultCollectOptions(EveryTier())
 
 	// A backup a person asked for and one to carry away go to no destination,
 	// so neither is a backup run: what status says about this machine's
@@ -328,12 +317,18 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 	// owners before counts as none: an owner brought in since cannot open it,
 	// and a delta restores only on top of it. So each destination gets one
 	// sealed to the owners now, the same way (DeltaState.SealedTo).
+	//
+	// And a chain whose full archive is not known to hold every tier starts
+	// again with one that does (DeltaState.HoldsEveryTier).
 	sealsTo := ""
 	if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil {
 		sealsTo = cfg.WhoItSealsTo()
 	}
 	if sealsTo != "" && deltaState.SealedTo != sealsTo {
 		deltaState.OwnerOnlySince = ""
+	}
+	if deltaState.LastFullAt != "" && !deltaState.HoldsEveryTier {
+		forceFull = true
 	}
 	if !forceFull {
 		if cfg, cerr := s.ConfigStore.LoadConfig(); cerr == nil {
@@ -493,6 +488,9 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 	archiveBundle := fullBundle
 
 	pendingState := deltaState
+	if snapshotType == SnapshotFull {
+		pendingState.HoldsEveryTier = true
+	}
 	// The moment this chain's full archives became sealed to the owners alone.
 	// sealsTo was read before anything was collected: owners changed while the
 	// archive is made leave it named as sealed to the owners before, which
@@ -606,8 +604,8 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 		return nil, err
 	}
 	made.messagingKeysLeftOut = collector.MessagingKeysLeftOut
-	if lacks := made.messagingKeysLeftOut; lacks != nil && *lacks {
-		s.keepTheCopyThatHoldsTheMessagingKeys(filepath.Base(destPath))
+	if lacks := made.messagingKeysLeftOut; len(lacks) > 0 {
+		s.noteThatMessagingKeysAreLacking()
 	} else if lacks != nil {
 		s.letTheCopyThatHeldTheMessagingKeysGo(false)
 	}
@@ -676,6 +674,10 @@ func (s *Service) exportAskedBy(mnemonic, seedB64, passphrase, destPath string, 
 
 	if destPath != "" {
 		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+			recordFailure(opts.Tiers, err, time.Since(start))
+			return nil, err
+		}
+		if err := s.mayTakeItsPlace(result, destPath); err != nil {
 			recordFailure(opts.Tiers, err, time.Since(start))
 			return nil, err
 		}

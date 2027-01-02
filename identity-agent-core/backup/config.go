@@ -76,7 +76,10 @@ type Destination struct {
 
 // Config is persisted backup configuration.
 type Config struct {
-	Enabled           bool          `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// DefaultTiers is what every backup is collected with, for whoever reads the
+	// configuration. It is not a setting: whatever is stored or sent, it is
+	// read and written as EveryTier.
 	DefaultTiers      []string      `json:"default_tiers"`
 	Destinations      []Destination `json:"destinations"`
 	ScheduleDaily     bool          `json:"schedule_daily"`
@@ -339,7 +342,7 @@ func DefaultConfig() Config {
 		// directory measures in the low megabytes, and the bulk that could
 		// grow without bound — sandbox payloads, caches, archives this agent
 		// wrote — is excluded by name with a reason beside it.
-		DefaultTiers:   []string{TierCritical, TierImportant, TierFull},
+		DefaultTiers:   EveryTier(),
 		Destinations:   []Destination{},
 		ScheduleDaily:  true,
 		WifiOnlyTier23: true,
@@ -365,6 +368,7 @@ func (s *ConfigStore) loadConfigLocked() (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, err
 	}
+	cfg.DefaultTiers = EveryTier()
 	return cfg, nil
 }
 
@@ -395,6 +399,7 @@ func (s *ConfigStore) ChangeConfig(change func(*Config) error) error {
 }
 
 func (s *ConfigStore) saveConfigLocked(cfg Config) error {
+	cfg.DefaultTiers = EveryTier()
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

@@ -12,6 +12,7 @@ import (
 
 	"identity-agent-core/activitylog"
 	"identity-agent-core/atomicfile"
+	"identity-agent-core/iacrypto"
 	"identity-agent-core/keysetfiles"
 	"identity-agent-core/store"
 )
@@ -328,9 +329,10 @@ func skipReason(rel string) string {
 		return "SQLite transient file, meaningless without its live database"
 	}
 
-	// What each copy the export route wrote on this device holds. It names
-	// files of this device's exports folder, which a restore does not bring.
-	if base == whatEachExportHolds {
+	// What each copy the export route wrote on this device holds, and what each
+	// lacks. They speak of files of this device's exports folder, which a restore
+	// does not bring.
+	if base == whatEachExportHolds || base == whatEachCopyLacks {
 		return "not carried: it describes the copies kept on this device"
 	}
 	// An archive still being written (writeAnArchiveWholeFrom).
@@ -538,11 +540,20 @@ func (c *Collector) addMessagingKeys(sink sectionSink) (notCarried []SkippedFile
 	if err != nil {
 		return nil, fmt.Errorf("messaging keys: the backup was not made, because the keys it must carry could not be read: %w", err)
 	}
+	c.MessagingKeysLeftOut = []string{}
 	for _, rel := range notOpened {
+		// By digest, so that another keyset under the same name is not the same
+		// one; and by the file's name, which it keeps where it is set aside, so
+		// that two files that were both emptied are two.
+		which := ""
+		if sealed, rerr := os.ReadFile(filepath.Join(c.DataDir, rel)); rerr == nil {
+			if d, derr := iacrypto.Blake3QB64(sealed); derr == nil {
+				which = filepath.Base(rel) + " " + d
+			}
+		}
+		c.MessagingKeysLeftOut = append(c.MessagingKeysLeftOut, which)
 		notCarried = append(notCarried, SkippedFile{Path: filepath.ToSlash(rel), Reason: "messaging keys that do not open here any more"})
 	}
-	leftOut := len(notOpened) > 0
-	c.MessagingKeysLeftOut = &leftOut
 	if raw == nil {
 		return notCarried, nil
 	}
