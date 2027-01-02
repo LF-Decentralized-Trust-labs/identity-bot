@@ -46,7 +46,7 @@ const (
 	// CodeNotAnArchive is a file that is not a backup at all.
 	CodeNotAnArchive = "not_an_archive"
 	// CodeArchiveDamaged is a file that ends inside its header, or whose
-	// header cannot be read.
+	// header cannot be read or gives passphrase settings outside the limits.
 	CodeArchiveDamaged = "archive_damaged"
 	// CodeNewerThanThisSoftware is an archive in a newer format.
 	CodeNewerThanThisSoftware = "archive_newer_than_this_software"

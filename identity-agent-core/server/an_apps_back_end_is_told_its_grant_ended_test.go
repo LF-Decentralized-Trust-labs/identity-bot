@@ -49,6 +49,8 @@ type aBackEnd struct {
 	unavailable atomic.Int32
 	// refuse answers every notice 403, as a back end that will not take it does.
 	refuse atomic.Bool
+	// answer, when set, is closed before an unavailable notice is answered: the attempt waits until then.
+	answer chan struct{}
 	m      *relay.Manager
 	// bodies is every notice posted, in order.
 	bodies []string
@@ -72,6 +74,9 @@ func (b *aBackEnd) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.bodies = append(b.bodies, string(raw))
 	b.mu.Unlock()
 	if b.unavailable.Add(-1) >= 0 {
+		if b.answer != nil {
+			<-b.answer
+		}
 		http.Error(w, "restarting", http.StatusServiceUnavailable)
 		return
 	}
@@ -205,6 +210,22 @@ func (w *aPushWorld) signIn(t *testing.T, address string) string {
 	return person
 }
 
+// endWithTheFirstAttemptHeld ends the key's grant and returns once the first attempt has reached the back end, which
+// answers it 503 only when letGo is called. So whatever a test does before letGo is done before a retry is due,
+// however slow the computer is.
+func (w *aPushWorld) endWithTheFirstAttemptHeld(t *testing.T) (letGo func()) {
+	t.Helper()
+	w.be.answer = make(chan struct{})
+	letGo = sync.OnceFunc(func() { close(w.be.answer) })
+	t.Cleanup(letGo) // before the relay is closed, which waits for the answer
+	w.be.unavailable.Store(1)
+	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the first attempt", func() bool { return w.be.got.Load() >= 1 })
+	return letGo
+}
+
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -310,16 +331,13 @@ func TestAGrantWithNoAddressAndAFrontEndThatIsNotInstalledSendNothing(t *testing
 
 func TestARetryDoesNotEndAGrantThePersonHasSinceSignedInAgain(t *testing.T) {
 	w := aPushedWorld(t)
-	w.org.grantBackoff = []time.Duration{0, 400 * time.Millisecond}
+	w.org.grantBackoff = []time.Duration{0, 50 * time.Millisecond}
 	addr := startBackEnd(t, w.rl, w.be)
 	w.signIn(t, addr)
-	w.be.unavailable.Store(1) // the first attempt fails, so a retry is waiting
-	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "the first attempt", func() bool { return w.be.got.Load() >= 1 })
+	letGo := w.endWithTheFirstAttemptHeld(t)
 	w.signIn(t, addr) // the same key signs in again and the back end has a new session
-	time.Sleep(900 * time.Millisecond)
+	letGo()           // the first attempt fails, and its retry is due after the sign-in
+	time.Sleep(500 * time.Millisecond)
 	if w.be.got.Load() != 1 {
 		t.Fatalf("the retry was sent after the key spoke again (%d attempts)", w.be.got.Load())
 	}
@@ -388,16 +406,13 @@ func TestTheCoreOwnClientDoesNotReachThisMachineOrFollowARedirect(t *testing.T) 
 // A notice that has waited past what a back end takes is dropped, not sent stale.
 func TestANoticeTooOldToBeTakenIsNotSent(t *testing.T) {
 	w := aPushedWorld(t)
-	w.org.grantBackoff = []time.Duration{0, 300 * time.Millisecond}
-	w.org.grantFresh = 150 * time.Millisecond
+	w.org.grantBackoff = []time.Duration{0, 50 * time.Millisecond}
 	addr := startBackEnd(t, w.rl, w.be)
 	w.signIn(t, addr)
-	w.be.unavailable.Store(1) // the first attempt fails, so the retry comes after the notice is too old
-	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "the first attempt", func() bool { return w.be.got.Load() >= 1 })
-	time.Sleep(700 * time.Millisecond)
+	letGo := w.endWithTheFirstAttemptHeld(t)
+	w.org.grantFresh = time.Nanosecond // the notice is past its time before the first attempt fails
+	letGo()
+	time.Sleep(500 * time.Millisecond)
 	if w.be.got.Load() != 1 {
 		t.Fatalf("a notice too old to be taken was sent (%d attempts)", w.be.got.Load())
 	}
@@ -407,17 +422,14 @@ func TestANoticeTooOldToBeTakenIsNotSent(t *testing.T) {
 // at the same key for someone else does not spare the first person's sessions.
 func TestARetryStillEndsTheFirstPersonsSessionWhenTheKeyNowSpeaksForSomeoneElse(t *testing.T) {
 	w := aPushedWorld(t)
-	w.org.grantBackoff = []time.Duration{0, 300 * time.Millisecond}
+	w.org.grantBackoff = []time.Duration{0, 50 * time.Millisecond}
 	addr := startBackEnd(t, w.rl, w.be)
 	person := w.signIn(t, addr)
-	w.be.unavailable.Store(1)
-	if _, err := w.org.browserKeys().End(theWebsite, w.key, ""); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "the first attempt", func() bool { return w.be.got.Load() >= 1 })
+	letGo := w.endWithTheFirstAttemptHeld(t)
 	if err := w.org.browserKeys().RecordAppKeyAt(addr, theWebsite, "Esomeone-else", w.key, time.Now(), nil, installedAppFact{}); err != nil {
 		t.Fatal(err)
 	}
+	letGo()
 	waitUntil(t, "the retried notice", func() bool { return w.be.got.Load() >= 2 })
 	waitUntil(t, "the first person's session to end", func() bool { p, ok := w.be.sessionFor(w.key); return !ok || p != person })
 }

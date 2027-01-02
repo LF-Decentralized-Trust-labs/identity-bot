@@ -217,7 +217,7 @@ func (s *CoreServer) identifyAssetFromSignature(r *http.Request) (*asset.Asset, 
 func (s *CoreServer) theMachineNamed(aid string) (*asset.Asset, error) {
 	assets, err := s.assetHandler.Store.ListAssets()
 	if err != nil {
-		return nil, fmt.Errorf("the machines this agent holds cannot be read: %w", err)
+		return nil, aGrantNotRead{fmt.Errorf("the machines this agent holds cannot be read: %w", err), err}
 	}
 	for _, a := range assets {
 		if a.PairwiseAID == aid {
@@ -230,6 +230,9 @@ func (s *CoreServer) theMachineNamed(aid string) (*asset.Asset, error) {
 // handleAssetNotify delivers a message on an enrolled machine's behalf.
 func (s *CoreServer) handleAssetNotify(w http.ResponseWriter, r *http.Request) {
 	sender, err := s.verifyAssetSignature(r)
+	if refuseWhatCouldNotBeRead(w, err) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusForbidden, "Not one of this agent's machines", err.Error())
 		return

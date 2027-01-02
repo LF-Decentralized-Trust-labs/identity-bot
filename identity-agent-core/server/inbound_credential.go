@@ -66,6 +66,18 @@ func (credentialIssuance) Perform(s *CoreServer, in InboundMessage) error {
 		holderAID = identity.AID
 	}
 
+	// Only one made out to this person: to the identity it was sent to, to
+	// their own, or to the one they have with this contact. Kept as theirs, a
+	// credential made out to somebody else would be shown and accepted as
+	// something it never said about them. One that names no holder is kept.
+	named, err := store.HolderNamedBy(body.AcdcJSON)
+	if err != nil {
+		return fmt.Errorf("could not keep the credential: %w", err)
+	}
+	if named != "" && named != in.ToAID && named != holderAID && named != contact.RelationshipAID {
+		return fmt.Errorf("the credential %s is made out to %s, which is not this person", body.SAID, named)
+	}
+
 	record := store.CredentialRecord{
 		SAID: body.SAID,
 		// From the envelope, not the body. This is the whole difference.

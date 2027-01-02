@@ -63,13 +63,15 @@ func held(t *testing.T, s *CoreServer, said string) store.CredentialRecord {
 	return *rec
 }
 
+// theContactSends sends s a credential of aCredentialBy's, to the identity it is
+// made out to.
 func theContactSends(t *testing.T, s *CoreServer, d credentialDelivery) error {
 	t.Helper()
 	body, err := json.Marshal(d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return (credentialIssuance{}).Perform(s, InboundMessage{ToAID: s.thisIdentityAgentsIdentifier(),
+	return (credentialIssuance{}).Perform(s, InboundMessage{ToAID: "Eholder",
 		FromAID: aContactWhoSends, Type: didcomm.TypeCredentialIssuance, Body: body})
 }
 

@@ -10,6 +10,8 @@
 **Amended:** 2026-12-24 — answering a restore that waits for an owner's approval is on the owner-only list, and a check follows every route to the owner's keys (see Amendment 8)
 **Amended:** 2026-12-24 — a schema says who may have its credentials issued, and making, changing and ending a guardianship, and reading the grants there are to look through, are on the owner-only list (see Amendment 9)
 **Amended:** 2026-12-25 — a controller may set how long a sign-in to a utility app lasts, and each change is recorded with who made it (see Amendment 11)
+**Amended:** 2026-12-26 — deleting the backups held for somebody else (`DELETE /api/backup/held/{identityAID}`) is on the owner-only list (see "backups" under Decision)
+**Amended:** 2026-12-30 — a borrowed controller may end its own authorisation (see Consequences, "Removing a machine")
 **Amended:** 2026-12-28 — an action can say that it needs no score, which is not the same as saying nothing (see Decision, the first question of the one check)
 **Amends:** ADR-044 (An authorized controller does the application's work; the owner key does the root of trust)
 **Relates to:** ADR-043 (A developer mode rooted in a separate trust anchor), ADR-045 (Every asset gets an identity and a grant from one schema template)
@@ -52,7 +54,8 @@ opens them to a controller. They are:
 - recovery: verifying a recovery archive, starting, activating or cancelling a
   recovery, setting who holds a recovery and the duress policy, and agreeing to
   hold, approving or giving up a share of somebody else's recovery;
-- backups: retrieving, exporting or pulling back an archive;
+- backups: retrieving, exporting or pulling back an archive, and deleting the
+  backups this machine holds for somebody else;
 - who may act: inviting and redeeming signers, asking the inviting app what it
   published for an invite this Identity Agent redeemed, checking the owners an ownership
   ceremony brings in and signing its rotation with the key this device derived for the
@@ -97,7 +100,7 @@ order:
 1. Is this person's identity score (0-100) at least the action's minimum? The
    minimum is `DefaultMinimumScore` (80) unless the action sets another: a
    capability by `minimum_score` in its registry record or manifest entry, a
-   controller route in `controllerMinimumScore`. None is set today.
+   controller route in `controllerMinimumScore`.
 
    An action can also say that it needs no score, with `NoMinimumScore`
    (-2147483648 where it is written as a number). It is then open at every score,
@@ -109,7 +112,8 @@ order:
    80; an add-on can make an action harder to take and never easier. An app sets
    the minimum of its own capabilities, this mark included; the caller still
    needs the grant. The owner is not yet shown a capability's minimum when
-   granting it. No action in this repository says it today.
+   granting it. One action in this repository says it: a borrowed controller ending
+   its own authorisation, so that nobody is kept from leaving.
 2. May this person do this action? A placeholder that always says yes until roles
    (owner, admin, employee) are built.
 
@@ -162,7 +166,11 @@ to it, so start-up grants nothing.
   that relationship until the owner publishes again.
 - Removing a machine (`DELETE /api/controllers/{aid}`) is owner-only, so a stolen
   laptop is removed from the device holding the identity's key, not from another
-  computer.
+  computer. *(Changed 2026-12-30.)* A machine approved only for a while (`scoped`)
+  may end its own authorisation, and no other, with `POST /api/controller/give-back`;
+  one the owner keeps (`enrolled`) is ended only by the owner. A request signed before
+  the machine was approved again ends nothing. Activity records which machine ended
+  its own.
 - An action can be made harder to reach by setting its minimum above 80, or
   easier, below 80 or with the mark. With the placeholder in place, an action
   set above 80 is closed to everybody without a vouched statement that meets it.

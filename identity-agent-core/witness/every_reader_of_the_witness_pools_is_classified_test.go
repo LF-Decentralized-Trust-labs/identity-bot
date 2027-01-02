@@ -46,7 +46,7 @@ var theReaders = map[string]string{
 	"witness.Service.EventsHeldAt":          finds,
 	"witness.Service.KelHeldByEach":         finds,
 	"witness.Service.cutAndNotTold":         finds,
-	"witness.Service.witnessesToReach":      finds,
+	"witness.Service.namedWitnesses":        finds,
 
 	"server.CoreServer.askTheWitnesses":               finds,
 	"server.CoreServer.theOrganisationsLogAsFollowed": finds,

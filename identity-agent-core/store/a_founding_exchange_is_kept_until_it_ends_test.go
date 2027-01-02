@@ -199,3 +199,19 @@ func TestAFoundingAttemptIsKeptWhole(t *testing.T) {
 		t.Fatal("an unknown attempt was found")
 	}
 }
+
+// A machine that holds an identity keeps no restore exchange.
+func TestNoRestoreIsOfferedWhereAnIdentityIsHeld(t *testing.T) {
+	for _, kind := range []string{ExchangeKindRestoreIdentity, ExchangeKindBackupCheck} {
+		s := newExchangeStore(t)
+		if err := RecordAFixtureIdentity(s, IdentityState{AID: "Eidentity"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.OfferRestoreExchange(FoundingExchange{ID: "x", Kind: kind, MachineAID: "Eidentity"}); !errors.Is(err, ErrHoldsAnIdentity) {
+			t.Errorf("%s: %v, want %v", kind, err, ErrHoldsAnIdentity)
+		}
+		if live, err := s.LiveExchange(); err == nil {
+			t.Errorf("%s: the exchange %+v is held", kind, live)
+		}
+	}
+}

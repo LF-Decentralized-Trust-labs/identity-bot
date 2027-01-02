@@ -92,14 +92,9 @@ func TestAWitnessThatMayOnlyBeFoundGetsOnlyWhatNamesIt(t *testing.T) {
 	keys := witnessesOf(3).keys
 	withThePools(t, nil, []BootstrapWitness{aWitnessAt(keys[0], "https://a.example"), aWitnessAt(keys[1], "https://b.example")})
 	s, _ := testService(t)
-	for _, kind := range []AidKind{AidKindRoot, AidKindPairwise} {
-		out, err := s.witnessesToReach(kind, "EAnybody", []string{keys[1], keys[2]})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(out) != 1 || out[0].WitnessKey != keys[1] {
-			t.Errorf("%v: the event goes to %+v, want only the named one that can be found", kind, out)
-		}
+	out := s.namedWitnesses("EAnybody", []string{keys[1], keys[2]})
+	if len(out) != 1 || out[0].WitnessKey != keys[1] {
+		t.Errorf("the event goes to %+v, want only the named one that can be found", out)
 	}
 }
 

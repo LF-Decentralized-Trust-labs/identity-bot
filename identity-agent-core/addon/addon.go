@@ -77,6 +77,8 @@ type (
 	// the owner can be asked to approve a request to it on their own device
 	// (Host.RegisterOwnerConsentAct).
 	OwnerConsentAct = server.OwnerConsentAct
+	// KeptOpen is what let in a request that goes on (Host.KeepOpen).
+	KeptOpen = server.KeptOpen
 	// FrozenRequest is the request the owner is asked to approve, exactly as
 	// it will run.
 	FrozenRequest = server.FrozenRequest
@@ -264,6 +266,15 @@ type Host interface {
 	// MaxBackupEpoch it answers true, so a check that wants "not ours"
 	// fails.
 	IsOwnBackupSealKey(pub []byte, epochs map[string]uint32) bool
+	// KeepOpen is what let r in, for a handler that goes on after the gate
+	// admitted r: a websocket, or an answer it holds back until there is news.
+	// Ask Ended before each thing sent or acted on, and at least every
+	// server.StreamsArePingedEvery while nothing is; ask it at once when AskNow
+	// says so, which it does when a machine is removed. Close it when the
+	// handler ends. It refuses a request the gate admitted as neither the
+	// owner's, by their signature or at this computer, nor an authorised
+	// machine's.
+	KeepOpen(r *http.Request) (*KeptOpen, error)
 	KeyCanSign() error
 	KeyIsElsewhere() bool
 	// MessagingKeysOf are the public DIDComm keys of aid, this Identity
@@ -317,6 +328,14 @@ type Host interface {
 	// identity key, as login.SignString does, and returns the signature. The
 	// key stays in the core.
 	SignAsTheIdentity(message []byte) (string, error)
+	// KeyLogIsLevel is the gate's question before it admits a machine: nil
+	// where the key log kept here is known to hold what the identity's
+	// witnesses hold, and otherwise why it is not known. Ask it before acting
+	// on something kept for a machine, and read the machine's authorisation
+	// after it: the answer can take in the machine's removal. It may wait while
+	// the witnesses are read, so ask it with no lock held, and only for whoever
+	// has proved something.
+	KeyLogIsLevel() error
 	RevokeController(aid string) error
 	RowIsItsGrant(g server.ControllerGrant) error
 	StoredKelForVerifying(aid string) ([]map[string]interface{}, error)

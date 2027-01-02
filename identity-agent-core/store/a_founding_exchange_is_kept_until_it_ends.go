@@ -448,8 +448,12 @@ func (s *SQLiteStore) FoundingOwnerLogs() (map[string]string, error) {
 // ErrExchangeLive is an exchange begun while another has not ended.
 var ErrExchangeLive = errors.New("this machine holds an exchange that has not ended")
 
+// ErrHoldsAnIdentity is a restore begun on a machine that holds an identity.
+var ErrHoldsAnIdentity = errors.New("this machine holds an identity")
+
 // OfferRestoreExchange keeps a restore exchange as offered, unless any
-// exchange has not ended. A restore keeps its kind, the identity it is for
+// exchange has not ended or the machine holds an identity, both asked in the
+// transaction that keeps it. A restore keeps its kind, the identity it is for
 // (MachineAID), when its offer expires and its offer's public parts; its
 // restore key and any content key are never kept.
 func (s *SQLiteStore) OfferRestoreExchange(e FoundingExchange) error {
@@ -461,6 +465,11 @@ func (s *SQLiteStore) OfferRestoreExchange(e FoundingExchange) error {
 			return ErrExchangeLive
 		} else if !errors.Is(err, ErrNoSuchExchange) {
 			return err
+		}
+		if held, err := heldIdentifier(tx); err != nil {
+			return err
+		} else if held != "" {
+			return ErrHoldsAnIdentity
 		}
 		if _, err := tx.Exec(`INSERT INTO founding_exchanges
 			(exchange_id, state, live, derivation_index, offer, machine_aid, expires_at, kind, status_key)

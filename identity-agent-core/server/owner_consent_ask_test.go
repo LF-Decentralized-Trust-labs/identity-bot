@@ -691,26 +691,55 @@ func TestOnlyTheOwnersDeviceExecuteSignsAConsent(t *testing.T) {
 
 // A decline the organisation did not take (it answered with an error, or the
 // connection was lost) is still a decline on the device, and the person is
-// told the organisation has not been told, never that it has.
+// told the organisation has not been told, never that it has; or, where it
+// answered that the request no longer waits, that.
 func TestADeclineTheOrganisationDidNotTakeIsNotSaidToHaveReachedIt(t *testing.T) {
-	for name, fail := range map[string]func(w *anOwnerConsentWorld){
-		"refused":         func(w *anOwnerConsentWorld) { w.declineStatus = http.StatusServiceUnavailable },
-		"connection lost": func(w *anOwnerConsentWorld) { w.declineDropped = true },
+	for name, c := range map[string]struct {
+		fail func(w *anOwnerConsentWorld)
+		says string
+	}{
+		"refused":         {func(w *anOwnerConsentWorld) { w.declineStatus = http.StatusServiceUnavailable }, "has not been told"},
+		"connection lost": {func(w *anOwnerConsentWorld) { w.declineDropped = true }, "has not been told"},
+		// The organisation was told, and nothing waits there any more.
+		"no longer waiting": {func(w *anOwnerConsentWorld) { w.declineStatus = http.StatusConflict }, "was no longer waiting for you"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := anOwnerConsentWorldFor(t)
-			fail(w)
+			c.fail(w)
 			pointer, _ := w.serve(t, w.anAsk(t))
 			_, pv, _ := w.decode(t, pointer)
 			code, body := w.execute(t, pointer, pv.AskDigest, false)
 			if code != http.StatusOK || !strings.Contains(body, `"declined":true`) {
 				t.Fatalf("the decline was not kept on the device: %d %s", code, body)
 			}
-			if !strings.Contains(body, `"declined_recorded":false`) || !strings.Contains(body, "has not been told") {
+			if !strings.Contains(body, `"declined_recorded":false`) || !strings.Contains(body, c.says) {
 				t.Fatalf("the device says the organisation was told of a decline it did not take: %s", body)
 			}
 			if len(w.answers) != 0 {
 				t.Fatal("a decline sent a consent")
+			}
+		})
+	}
+}
+
+// A request that ended between being shown and being answered is served no more.
+// The owner is told that, whichever they tapped, and nothing is sent.
+func TestAnAnswerToARequestThatEndedSinceItWasShownSaysSo(t *testing.T) {
+	for name, approved := range map[string]bool{"approved": true, "declined": false} {
+		t.Run(name, func(t *testing.T) {
+			w := anOwnerConsentWorldFor(t)
+			ask := w.anAsk(t)
+			pointer, _ := w.serve(t, ask)
+			_, pv, _ := w.decode(t, pointer)
+			w.mu.Lock()
+			delete(w.served, ask["session_token"].(string))
+			w.mu.Unlock()
+			code, body := w.execute(t, pointer, pv.AskDigest, approved)
+			if code != http.StatusGone || strings.TrimSpace(body) != askNotThereAtTheTap {
+				t.Fatalf("the owner is told: %d %s", code, body)
+			}
+			if len(w.answers) != 0 || len(w.declines) != 0 {
+				t.Fatalf("something was sent: %d answers, %d declines", len(w.answers), len(w.declines))
 			}
 		})
 	}

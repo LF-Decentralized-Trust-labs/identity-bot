@@ -258,10 +258,16 @@ func (s *CoreServer) handleRestoreBegin(w http.ResponseWriter, r *http.Request) 
 		writeRestoreRefusal(w, http.StatusRequestEntityTooLarge, refusedAs("archive_too_large", "the archive is over %d bytes", maxRestoreArchive))
 		return
 	}
+	// An archive takes a while to arrive, and the machine may have answered a
+	// check meanwhile. Whether it came to hold an identity or another exchange
+	// is asked as this one is kept (OfferRestoreExchange).
+	if s.refuseWhileACheckIsSpent(w) {
+		return
+	}
 	run, rerr := s.beginRestore(expect, raw)
 	if rerr != nil {
 		status := http.StatusUnprocessableEntity
-		if rerr.Code == "exchange_in_progress" {
+		if rerr.Code == "exchange_in_progress" || rerr.Code == "machine_holds_an_identity" || rerr.Code == "check_machine_spent" {
 			status = http.StatusConflict
 		}
 		writeRestoreRefusal(w, status, rerr)
@@ -323,7 +329,19 @@ func (s *CoreServer) beginRestore(expect restoreExpectation, raw []byte) (*resto
 		if errors.Is(err, store.ErrAnotherKindOfExchange) || errors.Is(err, store.ErrExchangeLive) {
 			return nil, refusedAs("exchange_in_progress", "this machine holds another exchange")
 		}
+		if errors.Is(err, store.ErrHoldsAnIdentity) {
+			return nil, refusedAs("machine_holds_an_identity", "%v", err)
+		}
 		return nil, refusedAs("internal", "%v", err)
+	}
+	// Asked once more now that this one is kept: a check marks the machine spent
+	// before its own exchange ends, so one that ended just before this was kept
+	// shows here.
+	if s.aCheckIsSpent() {
+		if err := s.DataStore.EndRestoreExchange(run.id, []string{restoreStateOffered}, restoreStateRefused, "check_machine_spent"); err != nil {
+			return nil, refusedAs("internal", "%v", err)
+		}
+		return nil, refusedAs("check_machine_spent", "this machine has answered a check run, and takes nothing more until its store is erased")
 	}
 	rr := s.restoreRuns()
 	rr.mu.Lock()
@@ -524,6 +542,15 @@ func (s *CoreServer) checkTheApprovalLocally(run *restoreRun, body *restoreAppro
 	if rerr != nil {
 		return nil, nil, rerr
 	}
+	// The sealed key travels beside the text the owner signed, which names its
+	// digest.
+	sealed, err := base64.StdEncoding.DecodeString(a.SealedKeyB64)
+	if err != nil {
+		return nil, nil, refusedAs("sealed_key_mismatch", "the sealed key is unreadable")
+	}
+	if d, err := backup.SealedKeyDigest(sealed); err != nil || d != approval.SealedKeyDigest {
+		return nil, nil, refusedAs("sealed_key_mismatch", "the sealed key is not the one the approval names")
+	}
 	if c := s.askTheWitnesses(approval.OwnerAID, a.OwnerKEL); c.Designated > 0 {
 		if c.Contradicted {
 			return nil, nil, refusedAs("owner_log_invalid", "a witness of the owner identity holds another log: %s", c.Why)
@@ -531,10 +558,6 @@ func (s *CoreServer) checkTheApprovalLocally(run *restoreRun, body *restoreAppro
 		if !c.Corroborated() {
 			return nil, nil, refusedAs("witnesses_unreachable", "the owner identity's witnesses do not hold its log yet: %d of %d", c.Held, c.Required)
 		}
-	}
-	sealed, err := base64.StdEncoding.DecodeString(a.SealedKeyB64)
-	if err != nil {
-		return nil, nil, refusedAs("sealed_key_mismatch", "the sealed key is unreadable")
 	}
 	return approval, sealed, nil
 }
@@ -807,9 +830,6 @@ func (s *CoreServer) openTheArchive(run *restoreRun, approval *restoreApproval, 
 	signed, err := backup.ReadSigned(run.raw)
 	if err != nil {
 		return nil, nil, archiveRefusal(err)
-	}
-	if d, _ := backup.SealedKeyDigest(sealed); d != approval.SealedKeyDigest {
-		return nil, nil, refusedAs("sealed_key_mismatch", "the sealed key is not the one the approval names")
 	}
 	aad, err := restoreAAD(run.id, run.headerDigest, approval.OwnerAID, run.restorePub)
 	if err != nil {

@@ -63,6 +63,15 @@ const (
 	firstContactBurst  = 5
 )
 
+// What is kept of requests to connect until the owner answers them. The one
+// that has waited longest makes room for a new one, and whoever sent it may ask
+// again.
+const (
+	maxWaitingRequests   = 100
+	maxRequestNameLen    = 200  // bytes; a longer name is cut
+	maxRequestAddressLen = 2048 // bytes; a longer address is not kept
+)
+
 // introductionLimiter is one server's count of recent introductions. The zero
 // value is ready to use.
 type introductionLimiter struct {
@@ -289,6 +298,7 @@ func (s *CoreServer) recordConnectionRequest(aid string, jwm *didcomm.JWM) error
 	if existing, _ := s.DataStore.GetContact(aid); existing != nil {
 		// Already known in some state. A repeat request must not quietly reset
 		// a contact the owner has already judged — including one they rejected.
+		// KeepRequestToConnect holds to this again when it writes.
 		return nil
 	}
 
@@ -298,7 +308,7 @@ func (s *CoreServer) recordConnectionRequest(aid string, jwm *didcomm.JWM) error
 	}
 	_ = json.Unmarshal(jwm.Body, &body)
 
-	alias := body.Alias
+	alias := cutBetweenCharacters(body.Alias, maxRequestNameLen)
 	if alias == "" {
 		alias = aid
 		if len(alias) > 12 {
@@ -322,7 +332,9 @@ func (s *CoreServer) recordConnectionRequest(aid string, jwm *didcomm.JWM) error
 	// looked up now, and refused if it resolves inward: no owner would be
 	// confirming that on purpose.
 	oobi := body.OobiURL
-	if u, err := witness.OOBIFitsAID(oobi, aid); err != nil || witness.ResolvesInternal(u.Hostname()) && !witness.LiteralIsLocal(u.Hostname()) {
+	if len(oobi) > maxRequestAddressLen {
+		oobi = ""
+	} else if u, err := witness.OOBIFitsAID(oobi, aid); err != nil || witness.ResolvesInternal(u.Hostname()) && !witness.LiteralIsLocal(u.Hostname()) {
 		oobi = ""
 	}
 	rec := store.ContactRecord{
@@ -331,10 +343,10 @@ func (s *CoreServer) recordConnectionRequest(aid string, jwm *didcomm.JWM) error
 		OobiURL:       oobi,
 		ContactSource: witness.ContactSourceInbound,
 		PublicKey:     publicKey,
-		Status:        "pending_inbound",
+		Status:        store.WaitingForTheOwner,
 		DiscoveredAt:  time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := s.DataStore.SaveContact(rec); err != nil {
+	if kept, err := s.DataStore.KeepRequestToConnect(rec, maxWaitingRequests); err != nil || !kept {
 		return err
 	}
 	s.EventHub.Broadcast(AgentEvent{

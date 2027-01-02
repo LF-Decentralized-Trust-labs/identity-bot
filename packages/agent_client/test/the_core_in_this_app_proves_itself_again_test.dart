@@ -9,6 +9,9 @@ import 'dart:ui' show AppLifecycleState, PlatformMessageResponseCallback;
 
 import 'package:agent_client/config/agent_config.dart';
 import 'package:agent_client/services/a_socket_to_the_agent_io.dart';
+import 'package:agent_client/services/backend_process_service.dart';
+import 'package:agent_client/services/controller_signing_client.dart';
+import 'package:agent_client/services/event_service.dart';
 import 'package:agent_client/services/identity_profiles.dart';
 import 'package:agent_client/services/mobile_core_service.dart';
 import 'package:agent_client/services/profile_scope.dart';
@@ -203,6 +206,322 @@ void main() {
         everyElement(isNot(contains('/api/backup/export'))));
   });
 
+  test('nor is one made during the very first start', () async {
+    // As when the program has just been opened: nothing is started yet.
+    await phone.core!.stop();
+    TheCoreInThisApp.forget();
+    LocalOwnerSecret.forget();
+    IdentityProfiles.mobileCore = MobileCoreService();
+    final there = Completer<void>();
+    final mayGoOn = Completer<void>();
+    phone.onceStarted = () async {
+      phone.onceStarted = null;
+      phone.core!.beforeProving = () {
+        if (!there.isCompleted) there.complete();
+        return mayGoOn.future;
+      };
+    };
+    final started = TheCoreIsSettled.during(IdentityProfiles.startTheActiveOne);
+    await there.future;
+    final core = phone.core!;
+    final refused = expectLater(
+        ProvingThisComputer.shared.post(at('/api/backup/export'), body: 'x'),
+        throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+    final out = IdentityProfiles.lockTheOpenOne();
+    final opened = IdentityProfiles.openAfterAuthenticating('abcdefabcdef');
+    mayGoOn.complete();
+    await started;
+    await out;
+    expect(await opened, isTrue);
+    await refused;
+    expect([...core.asked, ...phone.core!.asked],
+        everyElement(isNot(contains('/api/backup/export'))));
+  });
+
+  for (final when in ['before', 'after']) {
+    test('a request to an Identity Agent elsewhere is signed for by no other '
+        'identity: made $when another is opened', () async {
+      final agent = await _Program.on(0);
+      addTearDown(agent.stop);
+      final first = phone.core!;
+      final url = Uri.parse('http://127.0.0.1:${agent.port}/api/x');
+      final client = ControllerSigningClient(
+          agentOrigin: url.origin,
+          agentAid: 'EAgentOfTheFirst',
+          localCoreOrigin: () => AgentConfig.coreBaseUrl,
+          authentication: () async {
+            // The gate is open again by the time this has an answer.
+            if (when == 'before') {
+              await IdentityProfiles.openAfterAuthenticating('abcdefabcdef');
+            }
+            return null;
+          });
+      Future<void>? opened;
+      if (when == 'after') {
+        opened = IdentityProfiles.openAfterAuthenticating('abcdefabcdef');
+        while (TheCoreIsSettled.isSettled) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+      await expectLater(client.post(url, body: 'x'),
+          throwsA(isA<ThisMachineCouldNotSign>()));
+      await opened;
+      expect(phone.core, isNot(same(first)));
+      expect(phone.core!.asked, everyElement(isNot(contains('/sign'))));
+      expect(agent.asked, isEmpty);
+    });
+  }
+
+  test('a request made while its identity logs out is refused before the core '
+      'has stopped, signed or not', () async {
+    final mayStop = Completer<void>();
+    IdentityProfiles.coreStopper = () => mayStop.future;
+    addTearDown(() => IdentityProfiles.coreStopper = null);
+    final out = IdentityProfiles.lockTheOpenOne();
+    while (TheCoreIsSettled.isSettled) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    final signs = ControllerSigningClient(
+        agentOrigin: 'http://127.0.0.1:1',
+        agentAid: 'EAgentOfTheFirst',
+        localCoreOrigin: () => AgentConfig.coreBaseUrl);
+    final said = [
+      for (final asked in [
+        signs.get(Uri.parse('http://127.0.0.1:1/api/x')),
+        ProvingThisComputer.shared.get(at('/api/profile')),
+      ])
+        asked
+            .timeout(const Duration(seconds: 2))
+            .then<Object>((r) => r, onError: (Object e) => e),
+    ];
+    final both = await Future.wait(said);
+    mayStop.complete();
+    await out;
+    expect(both, [
+      isA<ThisMachineCouldNotSign>(),
+      isA<TheCoreInThisAppDidNotAnswer>(),
+    ]);
+  });
+
+  test('two starts at once on a phone start one core', () async {
+    await phone.core!.stop();
+    IdentityProfiles.mobileCore = MobileCoreService();
+    phone.starts = 0;
+    await Future.wait([
+      IdentityProfiles.startTheActiveOne(),
+      IdentityProfiles.startTheActiveOne(),
+    ]);
+    expect(phone.starts, 1);
+    final said = await ProvingThisComputer.shared.get(at('/api/profile'));
+    expect(said.statusCode, 200);
+  });
+
+  group('a socket to the core', () {
+    setUp(() => _Program.keepsSockets = true);
+    tearDown(() {
+      EventService.reset();
+      _Program.keepsSockets = false;
+      _Program.beforeASocket = null;
+    });
+
+    Future<void> until(bool Function() done) async {
+      while (!done()) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    // The core that was stopped goes on sending on a socket that is open.
+    test('ends when another identity is opened, and events then come from that '
+        'one\'s core', () async {
+      final heard = <String>[];
+      final first = phone.core!;
+      EventService.instance(AgentConfig.coreBaseUrl)
+          .events
+          .listen((e) => heard.add(e.type));
+      await until(() => first.sockets.isNotEmpty);
+      first.sockets.single.add('{"type":"before"}');
+      await until(() => heard.isNotEmpty);
+
+      await IdentityProfiles.openAfterAuthenticating('abcdefabcdef');
+      final next = phone.core!;
+      expect(next, isNot(same(first)));
+      first.sockets.single.add('{"type":"of the first, after"}');
+      await until(() => next.sockets.isNotEmpty);
+      next.sockets.single.add('{"type":"of the next"}');
+      await until(() => heard.length > 1);
+      expect(heard, ['before', 'of the next']);
+    }, timeout: const Timeout(Duration(seconds: 20)));
+
+    test('ends when its identity logs out', () async {
+      final channel =
+          connectToTheAgent(at('/api/ws/events').replace(scheme: 'ws'));
+      await channel.ready;
+      final ended = channel.stream.drain<void>();
+      await IdentityProfiles.lockTheOpenOne();
+      await ended.timeout(const Duration(seconds: 2));
+    });
+
+    test('that cannot be opened again leaves no error unhandled', () async {
+      final unhandled = <Object>[];
+      final tried = Completer<void>();
+      await IdentityProfiles.lockTheOpenOne();
+      runZonedGuarded(() {
+        EventService.instance(AgentConfig.coreBaseUrl).events.listen((_) {});
+      }, (e, _) => unhandled.add(e),
+          zoneSpecification: ZoneSpecification(print: (self, parent, zone, line) {
+        if (line.contains('Reconnecting') && !tried.isCompleted) {
+          tried.complete();
+        }
+        parent.print(zone, line);
+      }));
+      await tried.future;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(unhandled, isEmpty);
+    }, timeout: const Timeout(Duration(seconds: 20)));
+
+    test('that is still being opened then does not open', () async {
+      final there = Completer<void>();
+      _Program.beforeASocket = () {
+        there.complete();
+        return Completer<void>().future; // it never answers
+      };
+      final failed = expectLater(
+          connectToTheAgent(at('/api/ws/events').replace(scheme: 'ws'))
+              .ready
+              .timeout(const Duration(seconds: 2)),
+          throwsA(isNot(isA<TimeoutException>())));
+      await there.future;
+      // Not by the core that ends: this one still holds the connection.
+      IdentityProfiles.coreStopper = () async {};
+      addTearDown(() => IdentityProfiles.coreStopper = null);
+      await IdentityProfiles.lockTheOpenOne();
+      await failed;
+    });
+  });
+
+  group('on a computer', () {
+    late _Program core;
+    setUp(() async {
+      TheCoreInThisApp.forget();
+      core = await _Program.on(0, secret: 's' * 43);
+      addTearDown(core.stop);
+      AgentConfig.desktopPort = core.port;
+      LocalOwnerSecret.use(core.secret!);
+      IdentityProfiles.onDesktopForTest = true;
+      IdentityProfiles.coreStopper = () async {};
+      IdentityProfiles.coreStarter = (_) async {};
+      addTearDown(() {
+        IdentityProfiles.coreStopper = null;
+        IdentityProfiles.coreStarter = null;
+      });
+    });
+
+    // The core on that port is the next identity's by then: the port is the same.
+    for (final (what, change) in <(String, Future<void> Function())>[
+      ('another identity is opened', () => IdentityProfiles.switchTo('abcdefabcdef')),
+      ('its identity logs out', IdentityProfiles.lockTheOpenOne),
+    ]) {
+      test('a request that waits is not sent once $what', () async {
+        expect(await LocalOwnerSecret.proveTheCoreAt(AgentConfig.coreBaseUrl),
+            isTrue);
+        LocalOwnerSecret.askTheCoreAgain();
+        core.asked.clear();
+        final mayAnswer = Completer<void>();
+        core.beforeProving = () => mayAnswer.future;
+        final refused = expectLater(
+            ProvingThisComputer.shared.post(at('/api/backup/export')),
+            throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+        final socket = expectLater(
+            connectToTheAgent(at('/api/ws/events').replace(scheme: 'ws')).ready,
+            throwsA(anything));
+        while (core.asked.length < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await change();
+        mayAnswer.complete();
+        await refused;
+        await socket;
+        expect(core.asked, everyElement(contains(_proof)));
+      });
+
+      test('nor is one made while $what', () async {
+        final mayStop = Completer<void>();
+        IdentityProfiles.coreStopper = () => mayStop.future;
+        final changing = change();
+        while (TheCoreIsSettled.isSettled) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        await expectLater(
+            ProvingThisComputer.shared.post(at('/api/backup/export')),
+            throwsA(isA<TheCoreInThisAppDidNotAnswer>()));
+        mayStop.complete();
+        await changing;
+        expect(core.asked, everyElement(contains(_proof)));
+      });
+    }
+
+    test('the list a start hands its core is not handed to that of another '
+        'identity', () async {
+      IdentityProfiles.coreStarter = null;
+      BackendProcessService.backendBinaryForTest = 'none is started';
+      addTearDown(() {
+        BackendProcessService.backendBinaryForTest = null;
+        BackendProcessService.dataDirOverride = null;
+      });
+      // The core of each identity runs already, on the one port.
+      Future<void> runs(String profile) async {
+        await core.stop();
+        core = await _Program.on(core.port, secret: profile * 4);
+        addTearDown(core.stop);
+        final dir = await IdentityProfiles.dataDirectoryFor(profile);
+        File('$dir/${LocalOwnerSecret.fileName}')
+            .writeAsStringSync(core.secret!);
+        File('$dir/.port').writeAsStringSync('${core.port}');
+      }
+
+      Future<void> open(String profile) {
+        IdentityProfiles.coreStopper = () => runs(profile);
+        return IdentityProfiles.switchTo(profile);
+      }
+
+      Future<int> handed({required bool anotherOpens}) async {
+        final list = Completer<ByteData?>();
+        phone.list = list.future;
+        await open('aaaaaaaaaaaa');
+        while (phone.list != null) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        if (anotherOpens) await open('bbbbbbbbbbbb');
+        list.complete(ByteData(2));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return core.asked
+            .where((a) => a.contains('/api/measurement-list'))
+            .length;
+      }
+
+      expect(await handed(anotherOpens: false), 1);
+      expect(await handed(anotherOpens: true), 0);
+    });
+
+    test('one made afterwards is answered', () async {
+      await IdentityProfiles.switchTo('abcdefabcdef');
+      final said = await ProvingThisComputer.shared.get(at('/api/profile'));
+      expect(said.statusCode, 200);
+    });
+  });
+
+  test('logging out stops a core that was running before the front end was '
+      'opened again', () async {
+    final port = phone.core!.port;
+    // The system ended the front end's screens and kept its process: what it
+    // knew is gone, and the core still runs.
+    IdentityProfiles.mobileCore = MobileCoreService();
+    LocalOwnerSecret.forget();
+    await IdentityProfiles.lockTheOpenOne();
+    await expectLater(Socket.connect(InternetAddress.loopbackIPv4, port),
+        throwsA(isA<SocketException>()));
+  });
+
   test('a core this app stopped has to prove itself again', () async {
     await IdentityProfiles.mobileCore!.stopCore();
     expect(LocalOwnerSecret.headersFor(at('/')), isEmpty);
@@ -351,6 +670,12 @@ class _Program {
   late final int port = _server.port;
   Future<void> Function()? beforeProving;
 
+  /// Whether a socket stays open, also once the program was stopped, and what
+  /// happens before it opens.
+  static bool keepsSockets = false;
+  static Future<void> Function()? beforeASocket;
+  final sockets = <WebSocket>[];
+
   /// Where it redirects every request, if anywhere.
   Uri? sendsOnTo;
 
@@ -369,7 +694,10 @@ class _Program {
     if (carried != null) secrets.add(carried);
     if (WebSocketTransformer.isUpgradeRequest(r)) {
       asked.add('SOCKET ${r.uri.path}');
-      await (await WebSocketTransformer.upgrade(r)).close();
+      await beforeASocket?.call();
+      final socket = await WebSocketTransformer.upgrade(r);
+      if (!keepsSockets) return socket.close();
+      sockets.add(socket..listen((_) {}, onError: (_) {}));
       return;
     }
     asked.add('${r.method} ${r.uri.path} ${await utf8.decoder.bind(r).join()}');
@@ -382,6 +710,9 @@ class _Program {
         'proof': LocalOwnerSecret.proof(
             secret, r.uri.queryParameters['nonce']!, port)
       }));
+    } else if (r.uri.path == '/api/controller/sign' && secret != null) {
+      r.response.write(jsonEncode(
+          {'controller_aid': 'E', 'signature': '0B', 'timestamp': 't'}));
     } else {
       r.response.write('{}');
     }
@@ -398,9 +729,17 @@ class _Phone implements BinaryMessenger {
   bool cannotStart = false;
   Future<void> Function()? onceStarted;
 
+  /// The list in the package, for the next start that reads it.
+  Future<ByteData?>? list;
+
   @override
   Future<ByteData?>? send(String channel, ByteData? message) async {
     const codec = StandardMethodCodec();
+    if (channel == 'flutter/assets') {
+      final it = list;
+      list = null;
+      return it;
+    }
     if (channel != 'com.identityagent/mobilecore') return null;
     final call = codec.decodeMethodCall(message);
     switch (call.method) {

@@ -267,6 +267,15 @@ func forkedEvents(a DuplicityAlert) (place int, one, other string) {
 	return ev.SequenceNum, ev.Events[0].SAID, ev.Events[1].SAID
 }
 
+// contestedPlace is the place an alert's two events stand at, or, where it
+// holds none, the one it was raised at.
+func contestedPlace(a DuplicityAlert) int {
+	if place, one, _ := forkedEvents(a); one != "" {
+		return place
+	}
+	return a.SequenceNum
+}
+
 func (s *Service) hold(h *heldAlert) {
 	s.unwrittenMu.Lock()
 	defer s.unwrittenMu.Unlock()

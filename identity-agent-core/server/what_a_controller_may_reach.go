@@ -105,6 +105,9 @@ var controllerOwnerOnly = map[string]string{
 	"POST /api/recovery/retrieve":    "an archive is the identity to anyone who can open it",
 	"POST /api/backup/export":        "an archive is the identity to anyone who can open it",
 	"POST /api/backup/pull/{destID}": "this pulls back an archive, and an archive is the identity to anyone who can open it",
+	// What this machine holds for somebody else is a copy they count on, and
+	// giving it up is the owner's as giving up a share is.
+	"DELETE /api/backup/held/{identityAID}": "deleting the backups held for somebody else takes away a copy they count on",
 	// POST /api/backup/owners-copy is deliberately not here. It hands over
 	// only an archive whose every way in is sealed to an owner's key, and
 	// refuses any other, so the reason above does not hold for it: the
@@ -334,7 +337,10 @@ var controllerOwnerOnly = map[string]string{
 // without changing watching; it is not set here, so it needs the default like
 // everything else. This table is the only place a minimum is set
 // today; a setting the owner can change is future work.
-var controllerMinimumScore = map[string]int{}
+var controllerMinimumScore = map[string]int{
+	// Whoever is at a borrowed machine may leave it, however they were measured.
+	"POST /api/controller/give-back": permission.NoMinimumScore,
+}
 
 // isOwnerOnly reports whether this route is closed to a controller at any
 // score, and why.

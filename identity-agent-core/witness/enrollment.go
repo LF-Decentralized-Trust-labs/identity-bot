@@ -388,18 +388,6 @@ func (s *Service) enrollWitnessingFor(requesterAID, backendType string) error {
 	return s.Store.SaveContactMeta(*meta)
 }
 
-// keepDelegateAsContact makes the delegate of an identity this agent witnesses
-// for a contact, where it is none, when its first event is witnessed.
-func (s *Service) keepDelegateAsContact(aid string) error {
-	if c, err := s.Contacts.GetContact(aid); c != nil || err != nil {
-		return err
-	}
-	return s.Contacts.SaveContact(store.ContactRecord{
-		AID: aid, Alias: aid[:12] + "…", Status: "accepted",
-		ContactCategory: "general", ContactSource: ContactSourceManual,
-	})
-}
-
 // lookupHost resolves a name for the check on where an answer may go; a
 // variable so a test can say what a name resolves to.
 var lookupHost = net.LookupIP

@@ -126,11 +126,8 @@ func (s *CoreServer) aKeyLogAndSignatureProveControl(
 // where it cannot.
 func (s *CoreServer) theWitnessesDoNotRefuse(aid string, kel []map[string]interface{}) error {
 	c := s.askTheWitnesses(aid, kel)
-	if c.Unverified != "" {
-		return fmt.Errorf("this history cannot be corroborated: %s", c.Unverified)
-	}
-	if c.Contradicted {
-		return fmt.Errorf("this history is not the whole history: %s", c.Why)
+	if err := refusedByItsWitnesses(c); err != nil {
+		return err
 	}
 	if !c.Corroborated() && s.mustBeCorroborated() {
 		return fmt.Errorf("nobody other than whoever presented it could confirm %s's history "+
@@ -147,6 +144,18 @@ func (s *CoreServer) theWitnessesDoNotRefuse(aid string, kel []map[string]interf
 			"%d answered signed, %d held the events of %d needed, %d empty, %d behind, %d failed, receipts met: %v) — accepted because this machine was offered from its own screen, "+
 			"where the person is present; a rented machine would refuse",
 			aid, c.Designated, c.Asked, c.Held, c.Required, c.Empty, c.Behind, c.Failed, c.ReceiptsMet)
+	}
+	return nil
+}
+
+// refusedByItsWitnesses is the refusal every presented key log meets, whatever
+// it is presented for: a witness contradicts it, or it cannot be checked.
+func refusedByItsWitnesses(c corroboration) error {
+	if c.Unverified != "" {
+		return fmt.Errorf("this history cannot be corroborated: %s", c.Unverified)
+	}
+	if c.Contradicted {
+		return fmt.Errorf("this history is not the whole history: %s", c.Why)
 	}
 	return nil
 }

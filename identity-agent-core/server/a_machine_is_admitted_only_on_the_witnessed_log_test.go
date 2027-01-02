@@ -13,50 +13,9 @@ import (
 	"time"
 
 	"identity-agent-core/internal/coretypes"
-	"identity-agent-core/keriengine"
 	"identity-agent-core/store"
 	"identity-agent-core/witness"
 )
-
-// anEarlierCopy is the data w's Identity Agent holds now, copied to a
-// directory of its own.
-func anEarlierCopy(t *testing.T, w *controllerWorld) string {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS(w.s.DataDir)); err != nil {
-		t.Fatalf("copying the data: %v", err)
-	}
-	return dir
-}
-
-// startedOn is an Identity Agent started over the data in dir, the way a
-// start loads it, whose witnesses hold the key log witnessed.
-func startedOn(t *testing.T, w *controllerWorld, dir string, witnessed func() ([]store.EventRecord, error)) *CoreServer {
-	t.Helper()
-	ds, err := store.NewSQLiteStore(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ds.Close() })
-	s := &CoreServer{kind: w.s.kind, localOwnerSecret: testOwnerSecret, DataDir: dir, DataStore: ds, EventHub: NewEventHub()}
-	endsItsBackgroundWork(t, s)
-	s.KeriDriver = keriengine.New()
-	s.engineSigns()
-	if err := s.reloadIdentityIntoDriver(); err != nil {
-		t.Fatalf("loading the key log: %v", err)
-	}
-	s.witnessedBeyondFor = func(_ string, held []store.EventRecord) ([]map[string]interface{}, error) {
-		all, err := witnessed()
-		if err != nil {
-			return nil, err
-		}
-		if len(all) <= len(held) {
-			return nil, nil
-		}
-		return ownLogForVerification(all[len(held):]), nil
-	}
-	return s
-}
 
 // askedOf is whether s admits a request w's machine signs now.
 func (w *controllerWorld) askedOf(t *testing.T, s *CoreServer) error {
@@ -140,11 +99,11 @@ func TestNoMachineIsAdmittedUntilTheWitnessedLogIsRead(t *testing.T) {
 	now := time.Now()
 	setFor(t, witnessClock, func() time.Time { return now })
 
-	if err := w.askedOf(t, s); !errors.Is(err, unreachable) {
+	if err := w.askedOf(t, s); !errors.As(err, new(aGrantNotRead)) || !strings.Contains(err.Error(), unreachable.Error()) {
 		t.Fatalf("a machine was admitted, or refused for another reason, while the witnesses could not be read: %v", err)
 	}
 	fail = false
-	if err := w.askedOf(t, s); !errors.Is(err, unreachable) {
+	if err := w.askedOf(t, s); !errors.As(err, new(aGrantNotRead)) || !strings.Contains(err.Error(), unreachable.Error()) {
 		t.Fatalf("the witnesses were asked again at once: %v", err)
 	}
 	now = now.Add(levelRetryEvery)
@@ -182,7 +141,7 @@ func TestAnUnprovenRequestLearnsNothingOfTheWitnessedLog(t *testing.T) {
 	resetSeenSignatures(t)
 	rec = httptest.NewRecorder()
 	s.buildRouter().ServeHTTP(rec, asThatMachineTo(t, s.thisIdentityAgentsIdentifier(), w.ctlAID, "GET", "/api/people/me/conversations", "", w.ctlSeed, "", time.Time{}))
-	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "witnesses") || asked != 1 {
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "witnesses") || asked != 1 {
 		t.Fatalf("the machine itself was answered %d %s, with the witnesses asked %d time(s)", rec.Code, rec.Body.String(), asked)
 	}
 }

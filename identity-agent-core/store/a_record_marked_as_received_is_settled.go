@@ -43,7 +43,7 @@ import (
 
 // anIssuersMarkedReceived reports whether a record has both.
 func anIssuersMarkedReceived(rec CredentialRecord) bool {
-	return rec.IxnSAID != "" && receivedCredential(rec.Status)
+	return rec.IxnSAID != "" && ReceivedCredential(rec.Status)
 }
 
 // SettledCredentials is what settling came to.
@@ -158,7 +158,7 @@ func schemaOf(rec CredentialRecord) string {
 // still to be settled does not count.
 func replaces(other, rec CredentialRecord, its, recs issuance) bool {
 	return other.SAID != rec.SAID && other.IxnSAID != "" && other.IssuerAID == rec.IssuerAID && other.HolderAID == rec.HolderAID &&
-		its.inItsLog && !its.revoked && its.at > recs.at && !receivedCredential(other.Status) && !withdrawnCredential(other.Status) &&
+		its.inItsLog && !its.revoked && its.at > recs.at && !ReceivedCredential(other.Status) && !withdrawnCredential(other.Status) &&
 		schemas.AReplacesB(schemaOf(other), schemaOf(rec))
 }
 

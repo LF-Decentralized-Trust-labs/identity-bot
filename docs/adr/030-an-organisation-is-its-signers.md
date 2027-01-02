@@ -661,3 +661,43 @@ that an ownership ceremony recorded in the meantime stay.
 | The organisation cannot tell whether the owner can open what is sealed to the key. | Not built yet | Partly: a device that gives a wrong key is taken at its word, and the owner finds out when they restore. A wrong key harms only what that owner can open. | The owner's device compares the key recorded for it with the one it makes, straight after this. | tracked |
 | An owner who agreed before this amendment, or is carried forward when a machine is replaced, may have no key recorded. | Not built yet | No: nobody new is added to them. | Their device gives the key with no ceremony. | tracked |
 | Where an organisation that already exists seals its first owner by an invite, and then cannot write the key, the redeem is answered as done and the failure is only logged. | Accepted by design | No: this is a disk that fails between two writes. A second redeem there is refused because an owner is sealed, so an error would leave the owner on no roster. | The limit above has the same fix. | tracked |
+
+## Amendment 10 (2026-12-31): an answer to an employee invite proves who sends it
+
+**Status:** Accepted. **Amends:** Amendment 7 (the person's proof at an employment invite).
+
+An answer to an employee invite (`POST /api/employees/invites/{token}/redeem`) carries:
+
+- `key_log`, the key log of the identifier in `pairwise_aid`, in the form of `owner_kel` (Amendment 1);
+- `signed_at`, in RFC 3339; and
+- `signature`, by the key that log puts in force, over this text, written as Amendment 1 writes a redeem's:
+
+```
+{"invite_token":"…","name":"…","oobi":"…","org_aid":"…","pairwise_aid":"…","role":"redeem_employee_invite","signed_at":"…"}
+```
+
+The organisation checks it before anything is recorded, with the check an owner's redeem takes, and puts
+the log to the witnesses it names, with the concession Amendment 1 states. It refuses with `403` an answer
+that does not prove its identifier, or that was signed more than five minutes from its own clock: an
+employee invite may be for several people, so its use does not end it, and its code alone keeps no answer
+fresh. A refused answer does not use the invite. Where no key log can be checked, the answer is `503`.
+
+An invite adds somebody new and changes no row on the roster. Somebody waiting who answers again is told
+they are waiting. Somebody active, declined or removed is answered `409`; an approval brings a removed
+person back, an invite does not.
+
+In the table "Who proves what" of Amendment 7, the person's proof of employment becomes: the signed answer,
+and the organisation approves each employee before they are admitted.
+
+| The organisation's Identity Agent | The person's | What happens |
+|---|---|---|
+| Before | After | The invite works as it did. |
+| After | Before | Refused with `403`, saying to update that device. The invite stays open. |
+
+| Limit | Kind | Does it stop this change doing its job? | Fix | Task |
+|---|---|---|---|---|
+| Whoever holds the link can answer with an identifier of the holder's own, under any name. | Not built yet | No: the organisation approves each person before admitting anybody. | An invite addressed to one known contact. | tracked |
+| An earlier version of the Identity Agent can't accept an invite from an updated organisation. | Goes away on upgrade | No: the person is told to update, and the invite stays open. | Update that device. | none needed |
+| Where an identifier names no witness, or its witness cannot be reached, nobody can confirm that its key log is whole. | Accepted for now, as at an owner's invite | No: the organisation approves each person before admitting anybody. | Name a witness that can be reached when the identifier is made. | tracked |
+| The photo isn't signed. | Not built yet | No: no check reads it. | Sign its digest. | tracked |
+| The signed answer isn't kept after it was checked. | Not built yet | No: it is checked before anything is recorded. | Keep it with the entry, as an owner's agreement is. | tracked |

@@ -405,7 +405,9 @@ func (s *CoreServer) verifyOwnerSignature(r *http.Request) error {
 }
 
 // theOwnerWhoSigned is verifyOwnerSignature, saying which owner signed and with
-// which key.
+// which key. The owner is also said beside an error where their signature
+// verified and what else the request rests on could not be checked
+// (aGrantNotRead); beside any other error it is nil.
 func (s *CoreServer) theOwnerWhoSigned(r *http.Request) (*OwnerAuthority, error) {
 	sig := r.Header.Get(headerOwnerSig)
 	if sig == "" {
@@ -466,6 +468,9 @@ func (s *CoreServer) theOwnerWhoSigned(r *http.Request) (*OwnerAuthority, error)
 	// An owner at stage two signs with both keys; checked before the signature
 	// is spent, so a request missing the second does not burn the first.
 	pqKey, pqAt, err := s.ownerPostQuantumKey(authority)
+	if errors.As(err, new(aGrantNotRead)) {
+		return authority, err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -497,6 +502,9 @@ func (s *CoreServer) theOwnerWhoSigned(r *http.Request) (*OwnerAuthority, error)
 	}
 	if waits {
 		if err := s.theOwnerStillStands(authority); err != nil {
+			if errors.As(err, new(aGrantNotRead)) {
+				return authority, err
+			}
 			return nil, endedMeanwhile(err)
 		}
 	}
