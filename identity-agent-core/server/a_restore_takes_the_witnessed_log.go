@@ -134,6 +134,7 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 	// empty counts the witnesses that answer afresh with nothing, and taken is
 	// that some witness states it holds something.
 	empty, taken := 0, false
+	var answers []witness.WitnessCopy
 	ask := func(keys []string, current []map[string]interface{}) error {
 		var unasked []string
 		for _, k := range keys {
@@ -154,6 +155,7 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 			if rival := witness.SignedRival(current, c.Conflicting); rival != nil {
 				return duplicityAt(current, rival, "a witness holds a validly signed second event at a place of this identity's log")
 			}
+			answers = append(answers, c)
 			const unconfirmed = " (it did not confirm its signed notice with a tip signed over a fresh nonce)"
 			if c.State.SN < 0 {
 				if c.Fresh {
@@ -209,7 +211,11 @@ func (s *CoreServer) readTheWitnessedLogAs(aid string, presented []map[string]in
 	wait.Answered = len(confirmed)
 	untaken := !admission && held == 1 && !taken && empty >= wait.Needed
 	if wait.Answered < wait.Needed && !untaken {
-		return nil, tooFewAnswered(wait)
+		err := tooFewAnswered(wait)
+		if admission && !slices.ContainsFunc(answers, func(c witness.WitnessCopy) bool { return showsMoreOrOther(aid, presented, c) }) {
+			err = &errTooFewWitnessesAnswered{err}
+		}
+		return nil, err
 	}
 
 	if err := judgedAll(presented, copies); err != nil {
